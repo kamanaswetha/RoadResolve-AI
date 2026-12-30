@@ -8,12 +8,13 @@ import {
   MapPin,
   Radar,
   Send,
-  Trash2,
 } from 'lucide-react'
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { DetectionPreview } from '../components/DetectionPreview'
 import { SampleDataBanner } from '../components/SampleDataBanner'
 import { useReports } from '../context/useReports'
+import { fromBackendDamageType } from '../services/apiMappers'
 import { analyzeRoadImage } from '../services/detectionService'
 import {
   ALLOWED_IMAGE_EXTENSIONS,
@@ -23,6 +24,7 @@ import {
 import {
   DAMAGE_TYPES,
   SEVERITY_LEVELS,
+  type BackendDetectionAnalyzeResponse,
   type DamageType,
   type RoadReport,
   type SeverityLevel,
@@ -72,7 +74,11 @@ export function ReportDamagePage() {
     message: string
   } | null>(null)
 
+  const detectionRequestIdRef = useRef(0)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [detectionResult, setDetectionResult] =
+    useState<BackendDetectionAnalyzeResponse | null>(null)
+  const [aiSuggestedType, setAiSuggestedType] = useState<DamageType | null>(null)
   const [detectionFeedback, setDetectionFeedback] = useState<{
     tone: 'info' | 'warning' | 'success'
     text: string
@@ -105,6 +111,10 @@ export function ReportDamagePage() {
     }
 
     setErrors((prev) => ({ ...prev, image: undefined }))
+    detectionRequestIdRef.current += 1
+    setIsAnalyzing(false)
+    setDetectionResult(null)
+    setAiSuggestedType(null)
     setDetectionFeedback(null)
     setImageFile(file)
 
@@ -118,8 +128,12 @@ export function ReportDamagePage() {
   }
 
   const handleRemoveImage = () => {
+    detectionRequestIdRef.current += 1
+    setIsAnalyzing(false)
     setImageFile(null)
     setImagePreview('')
+    setDetectionResult(null)
+    setAiSuggestedType(null)
     setDetectionFeedback(null)
   }
 
@@ -157,22 +171,47 @@ export function ReportDamagePage() {
       setErrors((prev) => ({ ...prev, image: 'Upload an image before requesting AI analysis.' }))
       return
     }
+    const requestId = detectionRequestIdRef.current + 1
+    detectionRequestIdRef.current = requestId
     setIsAnalyzing(true)
+    setDetectionResult(null)
+    setAiSuggestedType(null)
     setDetectionFeedback(null)
     const result = await analyzeRoadImage(imageFile)
+    if (detectionRequestIdRef.current !== requestId) {
+      return
+    }
     setIsAnalyzing(false)
 
-    if (result.source === 'api') {
-      setDetectionFeedback({
-        tone: 'success',
-        text: 'Backend /detection/analyze responded successfully.',
-      })
+    if (result.source === 'api' && result.data) {
+      setDetectionResult(result.data)
+
+      if (result.data.damage_detected && result.data.suggested_damage_type) {
+        const suggested = fromBackendDamageType(result.data.suggested_damage_type)
+        if (suggested === 'Pothole' || suggested === 'Crack') {
+          // Prefill suggested category only; user retains full control and severity stays independent.
+          setDamageType(suggested)
+          setAiSuggestedType(suggested)
+          setErrors((prev) => ({ ...prev, damageType: undefined }))
+        }
+        setDetectionFeedback({
+          tone: 'success',
+          text: `Detected ${result.data.detections.length} damage region(s) in ${result.data.inference_time_ms.toFixed(0)} ms. Suggested category: ${suggested}. You can adjust it below; select severity separately.`,
+        })
+      } else {
+        setDetectionFeedback({
+          tone: 'info',
+          text:
+            result.data.message ||
+            'No road damage detected above the confidence threshold. You can still select a category manually.',
+        })
+      }
     } else {
       setDetectionFeedback({
         tone: 'warning',
         text:
           result.message ||
-          'AI detection is not implemented on the backend yet (HTTP 501).',
+          'AI detection is currently unavailable. You can still select a damage category manually and submit your report.',
       })
     }
   }
@@ -270,8 +309,12 @@ export function ReportDamagePage() {
     setLongitudeInput('')
     setDescription('')
     setReportedBy('')
+    detectionRequestIdRef.current += 1
+    setIsAnalyzing(false)
     setImageFile(null)
     setImagePreview('')
+    setDetectionResult(null)
+    setAiSuggestedType(null)
     setDetectionFeedback(null)
   }
 
@@ -376,21 +419,12 @@ export function ReportDamagePage() {
               </label>
             ) : (
               <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                <div className="relative">
-                  <img
-                    src={imagePreview}
-                    alt="Preview of uploaded road damage"
-                    className="max-h-72 w-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleRemoveImage}
-                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-[#142B45]/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Remove
-                  </button>
-                </div>
+                <DetectionPreview
+                  imagePreview={imagePreview}
+                  imageAlt="Preview of uploaded road damage"
+                  detectionResult={detectionResult}
+                  onRemove={handleRemoveImage}
+                />
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
                   <div className="text-xs text-slate-600">
@@ -426,7 +460,9 @@ export function ReportDamagePage() {
                 className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs ${
                   detectionFeedback.tone === 'success'
                     ? 'border-[#B6E4DA] bg-[#E7F6F3] text-[#0E6A58]'
-                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                    : detectionFeedback.tone === 'info'
+                      ? 'border-slate-200 bg-slate-50 text-slate-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
                 }`}
               >
                 {detectionFeedback.text}
@@ -472,9 +508,16 @@ export function ReportDamagePage() {
           {/* Damage Type & Severity */}
           <div className="grid gap-5 lg:grid-cols-2">
             <div>
-              <label htmlFor="damage-type" className="block text-sm font-semibold text-[#142B45]">
-                Damage Type <span className="text-red-600">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="damage-type" className="block text-sm font-semibold text-[#142B45]">
+                  Damage Type <span className="text-red-600">*</span>
+                </label>
+                {aiSuggestedType && damageType === aiSuggestedType && (
+                  <span className="rounded-full bg-[#E7F6F3] px-2 py-0.5 text-[11px] font-semibold text-[#0E6A58] ring-1 ring-[#B6E4DA]">
+                    AI suggested
+                  </span>
+                )}
+              </div>
               <div className="mt-2 grid grid-cols-2 gap-2.5">
                 {DAMAGE_TYPES.map((type) => {
                   const active = damageType === type

@@ -1,5 +1,9 @@
 import type {
+  BackendBoundingBox,
   BackendDamageType,
+  BackendDetectionAnalyzeResponse,
+  BackendDetectionItem,
+  BackendDetectionStatusResponse,
   BackendImageUploadResponse,
   BackendRepairStatus,
   BackendRepairStatusUpdateResponse,
@@ -151,6 +155,83 @@ export function isBackendRepairStatusUpdateResponse(
     typeof record.persisted === 'boolean' &&
     typeof record.report_id === 'number' &&
     typeof record.requested_status === 'string'
+  )
+}
+
+function isBackendBoundingBox(value: unknown): value is BackendBoundingBox {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.x1 === 'number' &&
+    Number.isFinite(record.x1) &&
+    typeof record.y1 === 'number' &&
+    Number.isFinite(record.y1) &&
+    typeof record.x2 === 'number' &&
+    Number.isFinite(record.x2) &&
+    typeof record.y2 === 'number' &&
+    Number.isFinite(record.y2)
+  )
+}
+
+export function isBackendDetectionItem(
+  value: unknown,
+): value is BackendDetectionItem {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.class_code === 'string' &&
+    typeof record.class_label === 'string' &&
+    typeof record.mapped_damage_type === 'string' &&
+    record.mapped_damage_type in DAMAGE_FROM_BACKEND &&
+    typeof record.confidence === 'number' &&
+    Number.isFinite(record.confidence) &&
+    record.confidence >= 0 &&
+    record.confidence <= 1 &&
+    isBackendBoundingBox(record.bbox)
+  )
+}
+
+export function isBackendDetectionStatusResponse(
+  value: unknown,
+): value is BackendDetectionStatusResponse {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.status === 'string' &&
+    typeof record.model_loaded === 'boolean' &&
+    typeof record.model_name === 'string' &&
+    Array.isArray(record.classes) &&
+    record.classes.every((entry) => typeof entry === 'string') &&
+    typeof record.message === 'string'
+  )
+}
+
+export function isBackendDetectionAnalyzeResponse(
+  value: unknown,
+): value is BackendDetectionAnalyzeResponse {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  const hasValidSuggestion =
+    record.suggested_damage_type === null ||
+    (typeof record.suggested_damage_type === 'string' &&
+      record.suggested_damage_type in DAMAGE_FROM_BACKEND)
+
+  return (
+    typeof record.success === 'boolean' &&
+    typeof record.damage_detected === 'boolean' &&
+    hasValidSuggestion &&
+    Array.isArray(record.detections) &&
+    record.detections.every((item) => isBackendDetectionItem(item)) &&
+    typeof record.image_width === 'number' &&
+    Number.isFinite(record.image_width) &&
+    record.image_width >= 1 &&
+    typeof record.image_height === 'number' &&
+    Number.isFinite(record.image_height) &&
+    record.image_height >= 1 &&
+    typeof record.inference_time_ms === 'number' &&
+    Number.isFinite(record.inference_time_ms) &&
+    record.inference_time_ms >= 0 &&
+    typeof record.message === 'string'
   )
 }
 

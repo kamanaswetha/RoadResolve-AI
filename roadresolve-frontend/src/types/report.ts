@@ -138,6 +138,40 @@ export interface BackendRepairStatusUpdateResponse {
   message: string
 }
 
+export interface BackendDetectionStatusResponse {
+  status: string
+  model_loaded: boolean
+  model_name: string
+  classes: string[]
+  message: string
+}
+
+export interface BackendBoundingBox {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+export interface BackendDetectionItem {
+  class_code: string
+  class_label: string
+  mapped_damage_type: BackendDamageType
+  confidence: number
+  bbox: BackendBoundingBox
+}
+
+export interface BackendDetectionAnalyzeResponse {
+  success: boolean
+  damage_detected: boolean
+  suggested_damage_type: BackendDamageType | null
+  detections: BackendDetectionItem[]
+  image_width: number
+  image_height: number
+  inference_time_ms: number
+  message: string
+}
+
 export interface ApiResult<T> {
   data: T
   source: DataSource

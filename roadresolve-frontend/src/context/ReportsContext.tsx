@@ -36,15 +36,26 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     ])
 
     const reportsOnline = reportsRes.source === 'api'
-    const detectionOnline = detectionRes.source === 'api'
+    const detectionReachable = detectionRes.source === 'api'
+    const detectionOnline =
+      detectionReachable &&
+      detectionRes.data?.status === 'ready' &&
+      detectionRes.data.model_loaded === true
     const repairsOnline = repairsRes.source === 'api'
+
+    const detectionMessage =
+      detectionReachable && !detectionOnline
+        ? detectionRes.data?.message ||
+          detectionRes.message ||
+          'Detection endpoint is reachable, but the AI model is unavailable.'
+        : detectionRes.message
 
     setConnection({
       checked: true,
       reportsOnline,
       detectionOnline,
       repairsOnline,
-      detectionMessage: detectionRes.message,
+      detectionMessage,
       lastCheckedAt: new Date().toISOString(),
       baseUrl: API_BASE_URL,
     })
