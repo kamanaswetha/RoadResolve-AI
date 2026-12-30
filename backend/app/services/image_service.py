@@ -139,3 +139,24 @@ async def save_uploaded_image(file: UploadFile) -> ImageUploadResponse:
         file_size=len(contents),
         content_type=verified_content_type,
     )
+
+
+def ensure_uploaded_image_exists(image_id: str) -> None:
+    """Verify that image_id is a valid UUID matching an uploaded image file."""
+    try:
+        normalized_id = str(uuid.UUID(image_id.strip()))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="image_id must be a valid UUID string.",
+        ) from exc
+
+    upload_dir = settings.UPLOAD_DIR
+    for ext, _ in PILLOW_FORMAT_METADATA.values():
+        if (upload_dir / f"{normalized_id}{ext}").is_file():
+            return
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Uploaded image '{normalized_id}' was not found.",
+    )

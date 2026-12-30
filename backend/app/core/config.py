@@ -10,6 +10,18 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
 
 
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+def _parse_csv_list(raw_value: str, default: list[str]) -> list[str]:
+    """Parse a comma-separated environment value, falling back to default if empty."""
+    items = [item.strip() for item in raw_value.split(",") if item.strip()]
+    return items or list(default)
+
+
 class Settings:
     """Central configuration settings for the RoadResolve API."""
 
@@ -22,6 +34,10 @@ class Settings:
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     API_PREFIX: str = os.getenv("API_PREFIX", "/api/v1")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    CORS_ORIGINS: list[str] = _parse_csv_list(
+        os.getenv("CORS_ORIGINS", ""),
+        DEFAULT_CORS_ORIGINS,
+    )
 
     # File upload settings
     UPLOAD_DIR: Path = BASE_DIR / "uploads"

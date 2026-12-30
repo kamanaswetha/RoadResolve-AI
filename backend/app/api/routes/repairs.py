@@ -1,8 +1,8 @@
 """API routes for tracking road damage repair progress."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path
 
-from app.schemas.report import ReportStatusUpdate
+from app.schemas.report import RepairStatusUpdateResponse, ReportStatusUpdate
 
 router = APIRouter(prefix="/repairs", tags=["Repairs"])
 
@@ -16,15 +16,19 @@ def list_repairs() -> dict[str, object]:
     }
 
 
-@router.patch("/{report_id}/status")
+@router.patch("/{report_id}/status", response_model=RepairStatusUpdateResponse)
 def update_repair_status(
-    report_id: int,
     payload: ReportStatusUpdate,
-) -> dict[str, object]:
+    report_id: int = Path(..., ge=1),
+) -> RepairStatusUpdateResponse:
     """Validate a repair status update payload (database persistence pending)."""
-    return {
-        "report_id": report_id,
-        "requested_status": payload.status,
-        "notes": payload.notes,
-        "message": "Repair status update validated. Database persistence is not connected yet.",
-    }
+    return RepairStatusUpdateResponse(
+        persisted=False,
+        report_id=report_id,
+        requested_status=payload.status,
+        notes=payload.notes,
+        message=(
+            "Repair status update validated; persistent status updates "
+            "are not implemented yet."
+        ),
+    )

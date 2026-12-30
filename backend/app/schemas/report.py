@@ -3,8 +3,9 @@
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class DamageType(str, Enum):
@@ -42,9 +43,32 @@ class ReportBase(BaseModel):
     description: Optional[str] = Field(default=None, max_length=1000)
     damage_type: DamageType = DamageType.POTHOLE
     severity: SeverityLevel = SeverityLevel.MEDIUM
-    latitude: float = Field(..., ge=-90, le=90)
-    longitude: float = Field(..., ge=-180, le=180)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     address: Optional[str] = Field(default=None, max_length=255)
+    landmark: Optional[str] = Field(default=None, max_length=255)
+    reported_by: Optional[str] = Field(default=None, max_length=120)
+    image_id: Optional[str] = Field(default=None)
+
+    @field_validator("image_id")
+    @classmethod
+    def validate_image_id(cls, value: Optional[str]) -> Optional[str]:
+        """Ensure image_id, when provided, is a valid UUID string."""
+        if value is None:
+            return None
+        try:
+            return str(uuid.UUID(value.strip()))
+        except ValueError as exc:
+            raise ValueError("image_id must be a valid UUID string.") from exc
+
+    @model_validator(mode="after")
+    def validate_coordinates_pair(self) -> "ReportBase":
+        """Require latitude and longitude to be either both provided or both None."""
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError(
+                "Both latitude and longitude must be provided together."
+            )
+        return self
 
 
 class ReportCreate(ReportBase):
@@ -67,6 +91,32 @@ class ReportResponse(ReportBase):
     updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ReportCreateResponse(BaseModel):
+    """Validation-stage response for report creation (persistence pending)."""
+
+    success: bool = True
+    persisted: bool = False
+    message: str
+    report: ReportCreate
+
+
+class ReportListResponse(BaseModel):
+    """Envelope schema for listing road damage reports."""
+
+    items: list[ReportResponse] = Field(default_factory=list)
+    message: str
+
+
+class RepairStatusUpdateResponse(BaseModel):
+    """Validation-stage response for repair status updates (persistence pending)."""
+
+    persisted: bool = False
+    report_id: int
+    requested_status: RepairStatus
+    notes: Optional[str] = None
+    message: str
 
 
 class ImageUploadResponse(BaseModel):

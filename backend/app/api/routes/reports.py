@@ -2,28 +2,45 @@
 
 from fastapi import APIRouter, File, UploadFile, status
 
-from app.schemas.report import ImageUploadResponse, ReportCreate
-from app.services.image_service import save_uploaded_image
+from app.schemas.report import (
+    ImageUploadResponse,
+    ReportCreate,
+    ReportCreateResponse,
+    ReportListResponse,
+)
+from app.services.image_service import ensure_uploaded_image_exists, save_uploaded_image
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 
-@router.get("/")
-def list_reports() -> dict[str, object]:
+@router.get("/", response_model=ReportListResponse)
+def list_reports() -> ReportListResponse:
     """List road damage reports (placeholder until database integration)."""
-    return {
-        "items": [],
-        "message": "Report listing will be available once the database is connected.",
-    }
+    return ReportListResponse(
+        items=[],
+        message="Report listing will be available once the database is connected.",
+    )
 
 
-@router.post("/")
-def create_report(payload: ReportCreate) -> dict[str, object]:
+@router.post(
+    "/",
+    response_model=ReportCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_report(payload: ReportCreate) -> ReportCreateResponse:
     """Validate a road damage report payload (database persistence pending)."""
-    return {
-        "message": "Report payload validated. Database persistence is not connected yet.",
-        "received": payload,
-    }
+    if payload.image_id is not None:
+        ensure_uploaded_image_exists(payload.image_id)
+
+    return ReportCreateResponse(
+        success=True,
+        persisted=False,
+        message=(
+            "Report payload validated (temporary validation-stage response; "
+            "database persistence is not connected yet)."
+        ),
+        report=payload,
+    )
 
 
 @router.post(
