@@ -1,24 +1,19 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { SAMPLE_REPORTS } from '../data/mockReports'
 import { API_BASE_URL } from '../services/apiClient'
+import { fromBackendStatus } from '../services/apiMappers'
 import { fetchDetectionStatus } from '../services/detectionService'
 import { fetchRepairsFromApi, updateRepairStatusOnApi } from '../services/repairsService'
-import {
-  fetchReportsFromApi,
-  isRoadReportArray,
-  submitReportToApi,
-} from '../services/reportsService'
+import { fetchReportsFromApi, submitReportToApi } from '../services/reportsService'
 import type {
   BackendConnectionState,
+  BackendRepairStatusUpdateResponse,
   CreateReportPayload,
   DataSource,
   RepairStatus,
   RoadReport,
 } from '../types/report'
-import { generateLocalReportId } from '../utils/formatters'
 import { ReportsContext } from './contextDef'
-
-const DEFAULT_DEMO_COORDS = { lat: 12.9716, lng: 77.5946 }
 
 export function ReportsProvider({ children }: { children: ReactNode }) {
   const [reports, setReports] = useState<RoadReport[]>(SAMPLE_REPORTS)
@@ -54,12 +49,26 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       baseUrl: API_BASE_URL,
     })
 
-    // Only replace sample data if the backend returns a matching RoadReport[] shape.
-    // Otherwise keep sample data clearly labelled rather than inventing a schema mapping.
-    if (reportsOnline && isRoadReportArray(reportsRes.data)) {
-      setReports(reportsRes.data)
+    // Use real PostgreSQL records whenever the backend responds with the agreed contract,
+    // even when the database table is currently empty. Only show sample data if offline.
+    if (reportsOnline && reportsRes.data !== null) {
+      const apiItems = reportsRes.data
+      setReports((prev) => {
+        const sessionPreviews = new Map(
+          prev
+            .filter((item) => !item.isSample && item.backendId !== undefined && item.imageUrl)
+            .map((item) => [item.backendId as number, item.imageUrl as string]),
+        )
+        return apiItems.map((item) => ({
+          ...item,
+          imageUrl:
+            item.imageUrl ??
+            (item.backendId !== undefined ? sessionPreviews.get(item.backendId) : undefined),
+        }))
+      })
       setDataSource('api')
     } else {
+      setReports((prev) => (prev.some((item) => item.isSample) ? prev : SAMPLE_REPORTS))
       setDataSource('sample')
     }
 
@@ -73,75 +82,102 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer)
   }, [refreshFromBackend])
 
-  const createReport = useCallback(async (payload: CreateReportPayload) => {
-    const apiResult = await submitReportToApi(payload)
-    const now = new Date().toISOString()
-    const newId = generateLocalReportId()
+  const createReport = useCallback(
+    async (payload: CreateReportPayload) => {
+      const apiResult = await submitReportToApi(payload)
 
-    const localReport: RoadReport = {
-      id: newId,
-      title: `${payload.damageType} near ${payload.location.split(',')[0].trim()}`,
-      damageType: payload.damageType,
-      severity: payload.damageType === 'Pothole' ? 'High' : 'Medium',
-      status: 'Pending',
-      location: payload.location,
-      landmark: payload.landmark?.trim() || undefined,
-      coordinates: {
-        lat:
-          payload.latitude ??
-          Number((DEFAULT_DEMO_COORDS.lat + (Math.random() - 0.5) * 0.04).toFixed(5)),
-        lng:
-          payload.longitude ??
-          Number((DEFAULT_DEMO_COORDS.lng + (Math.random() - 0.5) * 0.04).toFixed(5)),
-      },
-      description: payload.description,
-      imageUrl: payload.imagePreviewUrl,
-      reportedBy: payload.reportedBy?.trim() || 'Citizen Reporter (Demo)',
-      reportedAt: now,
-      updatedAt: now,
-      isSample: apiResult.source !== 'api',
-      timeline: [
-        {
-          id: `${newId}-t1`,
-          status: 'Pending',
-          timestamp: now,
-          note:
-            apiResult.source === 'api'
-              ? 'Submitted to FastAPI backend (POST /reports/).'
-              : 'Submitted locally in demo session (backend unreachable).',
-          actor: 'Citizen Portal',
-        },
-      ],
-    }
+      if (apiResult.source !== 'api' || !apiResult.data) {
+        return { report: null, apiResult }
+      }
 
-    setReports((prev) => [localReport, ...prev])
-    return { report: localReport, apiResult }
-  }, [])
+      const persistedReport = apiResult.data
+      setReports((prev) =>
+        dataSource === 'sample' ? [persistedReport] : [persistedReport, ...prev],
+      )
+      setDataSource('api')
+      setConnection((prev) => ({
+        ...prev,
+        checked: true,
+        reportsOnline: true,
+        lastCheckedAt: new Date().toISOString(),
+      }))
+
+      return { report: persistedReport, apiResult }
+    },
+    [dataSource],
+  )
 
   const updateReportStatus = useCallback(
     async (reportId: string, status: RepairStatus, note?: string) => {
-      const apiResult = await updateRepairStatusOnApi(reportId, status, note)
-      const now = new Date().toISOString()
+      const target = reports.find((item) => item.id === reportId)
+      if (!target) {
+        return {
+          data: null,
+          source: 'sample' as const,
+          message: `Report ${reportId} was not found.`,
+        }
+      }
+
+      // Never send PATCH requests to FastAPI for local mock/sample IDs.
+      if (target.isSample || target.backendId === undefined) {
+        const now = new Date().toISOString()
+        setReports((prev) =>
+          prev.map((report) => {
+            if (report.id !== reportId) return report
+            return {
+              ...report,
+              status,
+              updatedAt: now,
+              timeline: [
+                ...report.timeline,
+                {
+                  id: `${reportId}-t${report.timeline.length + 1}`,
+                  status,
+                  timestamp: now,
+                  note:
+                    note?.trim() ||
+                    `Status changed to ${status} in sample demo session only (no API call).`,
+                  actor: 'Municipal Authority (Demo)',
+                },
+              ],
+            }
+          }),
+        )
+
+        return {
+          data: null,
+          source: 'sample' as const,
+          message: `Sample report ${reportId} updated locally only (mock IDs are not sent to PostgreSQL).`,
+        }
+      }
+
+      const apiResult = await updateRepairStatusOnApi(target.backendId, status, note)
+      if (apiResult.source !== 'api' || !apiResult.data?.persisted) {
+        return apiResult
+      }
+
+      const responseData: BackendRepairStatusUpdateResponse = apiResult.data
+      const persistedStatus = fromBackendStatus(responseData.requested_status)
+      const persistedNotes = responseData.notes
+      const updatedTimestamp = responseData.updated_at ?? new Date().toISOString()
 
       setReports((prev) =>
         prev.map((report) => {
           if (report.id !== reportId) return report
-          const timelineNote =
-            note?.trim() ||
-            (apiResult.source === 'api'
-              ? `Status changed to ${status} via FastAPI backend.`
-              : `Status changed to ${status} in local demo session.`)
           return {
             ...report,
-            status,
-            updatedAt: now,
+            status: persistedStatus,
+            repairNotes: persistedNotes,
+            updatedAt: updatedTimestamp,
             timeline: [
               ...report.timeline,
               {
                 id: `${reportId}-t${report.timeline.length + 1}`,
-                status,
-                timestamp: now,
-                note: timelineNote,
+                status: persistedStatus,
+                timestamp: updatedTimestamp,
+                note:
+                  persistedNotes?.trim() ||
+                  `Status persisted as ${persistedStatus} in PostgreSQL.`,
                 actor: 'Municipal Authority (Admin)',
               },
             ],
@@ -151,7 +187,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
 
       return apiResult
     },
-    [],
+    [reports],
   )
 
   const getReportById = useCallback(

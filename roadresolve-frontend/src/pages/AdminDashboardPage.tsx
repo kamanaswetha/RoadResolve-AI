@@ -30,7 +30,7 @@ export function AdminDashboardPage() {
   const [damageFilter, setDamageFilter] = useState<DamageType | 'All'>('All')
   const [statusFilter, setStatusFilter] = useState<RepairStatus | 'All'>('All')
   const [updatingId, setUpdatingId] = useState<string | null>(null)
-  const [toast, setToast] = useState<{ text: string; tone: 'api' | 'sample' } | null>(null)
+  const [toast, setToast] = useState<{ text: string; tone: 'api' | 'sample' | 'error' } | null>(null)
 
   const stats = useMemo(() => {
     return {
@@ -57,19 +57,26 @@ export function AdminDashboardPage() {
   }, [reports, searchQuery, damageFilter, statusFilter])
 
   const handleStatusChange = async (reportId: string, nextStatus: RepairStatus) => {
+    const target = reports.find((item) => item.id === reportId)
     setUpdatingId(reportId)
     const result = await updateReportStatus(reportId, nextStatus)
     setUpdatingId(null)
 
-    setToast({
-      tone: result.source,
-      text:
-        result.message ||
-        `Report ${reportId} updated to "${nextStatus}".`,
-    })
+    const tone: 'api' | 'sample' | 'error' =
+      result.source === 'api'
+        ? 'api'
+        : target?.isSample || target?.backendId === undefined
+          ? 'sample'
+          : 'error'
+
+    const text =
+      result.message ||
+      `Report ${reportId} updated to "${nextStatus}".`
+
+    setToast({ tone, text })
 
     window.setTimeout(() => {
-      setToast((prev) => (prev?.text === (result.message || `Report ${reportId} updated to "${nextStatus}".`) ? null : prev))
+      setToast((prev) => (prev?.text === text ? null : prev))
     }, 5000)
   }
 
@@ -83,7 +90,9 @@ export function AdminDashboardPage() {
           className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium sm:text-sm ${
             toast.tone === 'api'
               ? 'border-[#B6E4DA] bg-[#E7F6F3] text-[#0E6A58]'
-              : 'border-amber-200 bg-amber-50 text-amber-900'
+              : toast.tone === 'error'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
           }`}
         >
           <span>{toast.text}</span>

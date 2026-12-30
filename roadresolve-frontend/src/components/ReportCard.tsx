@@ -21,9 +21,11 @@ export function ReportCard({ report }: ReportCardProps) {
             loading="lazy"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] text-slate-500">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] px-3 text-center text-slate-500">
             <DamageTypeIcon type={report.damageType} className="h-7 w-7 text-[#142B45]/50" />
-            <span className="text-xs font-medium">No photo attached</span>
+            <span className="text-xs font-medium">
+              {report.imageId ? 'Photo uploaded (backend ID linked)' : 'No photo attached'}
+            </span>
           </div>
         )}
 

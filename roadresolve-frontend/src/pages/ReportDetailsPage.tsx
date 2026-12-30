@@ -77,9 +77,18 @@ export function ReportDetailsPage() {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] text-slate-500">
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] px-4 text-center text-slate-500">
                   <DamageTypeIcon type={report.damageType} className="h-10 w-10 text-[#142B45]/40" />
-                  <span className="text-sm font-medium">No photograph attached</span>
+                  <span className="text-sm font-medium">
+                    {report.imageId
+                      ? `Image stored on backend (ID: ${report.imageId})`
+                      : 'No photograph attached'}
+                  </span>
+                  {report.imageId && (
+                    <span className="text-xs text-slate-400">
+                      Backend image retrieval URL is not yet exposed.
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -256,7 +265,9 @@ export function ReportDetailsPage() {
               <div>
                 <h3 className="font-display text-sm font-bold text-[#142B45]">Map Coordinates</h3>
                 <p className="mt-0.5 font-mono text-xs text-slate-500">
-                  {report.coordinates.lat.toFixed(5)}, {report.coordinates.lng.toFixed(5)}
+                  {report.coordinates
+                    ? `${report.coordinates.lat.toFixed(5)}, ${report.coordinates.lng.toFixed(5)}`
+                    : 'Coordinates not provided'}
                 </p>
               </div>
               <Link

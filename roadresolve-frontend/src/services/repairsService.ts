@@ -1,23 +1,35 @@
 import { apiClient, getApiErrorMessage } from './apiClient'
-import type { ApiResult, RepairStatus } from '../types/report'
+import {
+  isBackendRepairStatusUpdateResponse,
+  isBackendReportListResponse,
+  mapBackendReportToUi,
+  toBackendStatus,
+} from './apiMappers'
+import type {
+  ApiResult,
+  BackendRepairStatusUpdateResponse,
+  RepairStatus,
+  RoadReport,
+} from '../types/report'
 
-/**
- * Repairs tracking service for FastAPI endpoints:
- *   GET   /repairs/
- *   PATCH /repairs/{report_id}/status
- *
- * Does not invent response schemas. Updates fall back to local session state
- * when the backend is unavailable.
- */
-
-export async function fetchRepairsFromApi(): Promise<ApiResult<unknown | null>> {
+export async function fetchRepairsFromApi(): Promise<ApiResult<RoadReport[] | null>> {
   try {
     const response = await apiClient.get('/repairs/')
+    if (!isBackendReportListResponse(response.data)) {
+      return {
+        data: null,
+        rawPayload: response.data,
+        source: 'sample',
+        message: 'Unexpected response shape from GET /repairs/.',
+      }
+    }
+
+    const mappedRepairs = response.data.items.map((item) => mapBackendReportToUi(item))
     return {
-      data: response.data,
+      data: mappedRepairs,
       rawPayload: response.data,
       source: 'api',
-      message: 'Connected to GET /repairs/',
+      message: response.data.message || 'Connected to GET /repairs/',
     }
   } catch (error) {
     return {
@@ -29,27 +41,49 @@ export async function fetchRepairsFromApi(): Promise<ApiResult<unknown | null>> 
 }
 
 export async function updateRepairStatusOnApi(
-  reportId: string,
+  reportId: number,
   status: RepairStatus,
-  note?: string,
-): Promise<ApiResult<unknown | null>> {
+  notes?: string,
+): Promise<ApiResult<BackendRepairStatusUpdateResponse | null>> {
+  if (!Number.isInteger(reportId) || reportId < 1) {
+    return {
+      data: null,
+      source: 'sample',
+      message: 'Repair status updates require a valid persisted integer report ID.',
+    }
+  }
+
   try {
-    const response = await apiClient.patch(`/repairs/${encodeURIComponent(reportId)}/status`, {
-      status,
-      note,
+    const response = await apiClient.patch(`/repairs/${reportId}/status`, {
+      status: toBackendStatus(status),
+      notes: notes?.trim() || undefined,
     })
+
+    if (
+      !isBackendRepairStatusUpdateResponse(response.data) ||
+      !response.data.persisted
+    ) {
+      return {
+        data: null,
+        rawPayload: response.data,
+        source: 'sample',
+        message: 'Backend did not confirm repair status persistence.',
+      }
+    }
 
     return {
       data: response.data,
       rawPayload: response.data,
       source: 'api',
-      message: `Status updated via PATCH /repairs/${reportId}/status.`,
+      message:
+        response.data.message ||
+        `Status updated via PATCH /repairs/${reportId}/status.`,
     }
   } catch (error) {
     return {
       data: null,
       source: 'sample',
-      message: `${getApiErrorMessage(error)}. Status updated locally in demo session only.`,
+      message: getApiErrorMessage(error),
     }
   }
 }

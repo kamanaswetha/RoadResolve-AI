@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Compass,
   ImagePlus,
   Loader2,
   MapPin,
@@ -14,31 +15,61 @@ import { Link } from 'react-router-dom'
 import { SampleDataBanner } from '../components/SampleDataBanner'
 import { useReports } from '../context/useReports'
 import { analyzeRoadImage } from '../services/detectionService'
-import { DAMAGE_TYPES, type DamageType, type RoadReport } from '../types/report'
+import {
+  ALLOWED_IMAGE_EXTENSIONS,
+  ALLOWED_IMAGE_MIME_TYPES,
+  MAX_IMAGE_SIZE_BYTES,
+} from '../services/reportsService'
+import {
+  DAMAGE_TYPES,
+  SEVERITY_LEVELS,
+  type DamageType,
+  type RoadReport,
+  type SeverityLevel,
+} from '../types/report'
 
 interface FormErrors {
   image?: string
+  title?: string
   location?: string
   damageType?: string
+  severity?: string
+  coordinates?: string
   description?: string
+}
+
+function isSupportedImageFile(file: File): boolean {
+  const lowerName = file.name.toLowerCase()
+  const hasAllowedExtension = ALLOWED_IMAGE_EXTENSIONS.some((ext) =>
+    lowerName.endsWith(ext),
+  )
+  const hasAllowedMime =
+    !file.type ||
+    (ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(file.type.toLowerCase())
+  return hasAllowedExtension && hasAllowedMime
 }
 
 export function ReportDamagePage() {
   const { createReport, connection } = useReports()
 
+  const [title, setTitle] = useState('')
   const [damageType, setDamageType] = useState<DamageType | ''>('Pothole')
+  const [severity, setSeverity] = useState<SeverityLevel>('Medium')
   const [location, setLocation] = useState('')
   const [landmark, setLandmark] = useState('')
+  const [latitudeInput, setLatitudeInput] = useState('')
+  const [longitudeInput, setLongitudeInput] = useState('')
+  const [isLocating, setIsLocating] = useState(false)
   const [description, setDescription] = useState('')
   const [reportedBy, setReportedBy] = useState('')
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string>('')
   const [errors, setErrors] = useState<FormErrors>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const [submittedInfo, setSubmittedInfo] = useState<{
     report: RoadReport
     message: string
-    source: 'api' | 'sample'
   } | null>(null)
 
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -51,12 +82,25 @@ export function ReportDamagePage() {
     const file = event.target.files?.[0]
     if (!file) return
 
-    if (!file.type.startsWith('image/')) {
-      setErrors((prev) => ({ ...prev, image: 'Please upload a valid image file (JPG, PNG, WebP).' }))
+    if (!isSupportedImageFile(file)) {
+      setErrors((prev) => ({
+        ...prev,
+        image: 'Please upload a valid JPEG, JPG, PNG, or WEBP image.',
+      }))
       return
     }
-    if (file.size > 8 * 1024 * 1024) {
-      setErrors((prev) => ({ ...prev, image: 'Image size must be 8 MB or smaller.' }))
+    if (file.size === 0) {
+      setErrors((prev) => ({
+        ...prev,
+        image: 'Uploaded image file is empty.',
+      }))
+      return
+    }
+    if (file.size > MAX_IMAGE_SIZE_BYTES) {
+      setErrors((prev) => ({
+        ...prev,
+        image: 'Image size must be 5 MB or smaller.',
+      }))
       return
     }
 
@@ -79,6 +123,35 @@ export function ReportDamagePage() {
     setDetectionFeedback(null)
   }
 
+  const handleUseCurrentLocation = () => {
+    if (!('geolocation' in navigator)) {
+      setErrors((prev) => ({
+        ...prev,
+        coordinates: 'Browser geolocation is not supported on this device.',
+      }))
+      return
+    }
+
+    setIsLocating(true)
+    setErrors((prev) => ({ ...prev, coordinates: undefined }))
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLatitudeInput(position.coords.latitude.toFixed(6))
+        setLongitudeInput(position.coords.longitude.toFixed(6))
+        setIsLocating(false)
+      },
+      (geoError) => {
+        setIsLocating(false)
+        setErrors((prev) => ({
+          ...prev,
+          coordinates:
+            geoError.message || 'Unable to capture current GPS coordinates.',
+        }))
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    )
+  }
+
   const handleCheckDetection = async () => {
     if (!imageFile) {
       setErrors((prev) => ({ ...prev, image: 'Upload an image before requesting AI analysis.' }))
@@ -92,22 +165,27 @@ export function ReportDamagePage() {
     if (result.source === 'api') {
       setDetectionFeedback({
         tone: 'success',
-        text: 'Backend /detection/analyze responded successfully. Raw response is ready for schema mapping.',
+        text: 'Backend /detection/analyze responded successfully.',
       })
     } else {
       setDetectionFeedback({
         tone: 'warning',
         text:
           result.message ||
-          'AI detection backend is unavailable. No simulated prediction is shown.',
+          'AI detection is not implemented on the backend yet (HTTP 501).',
       })
     }
   }
 
   const validate = (): FormErrors => {
     const nextErrors: FormErrors = {}
+    const trimmedTitle = title.trim()
+
     if (!imageFile) {
       nextErrors.image = 'Please attach a photo of the road damage.'
+    }
+    if (!trimmedTitle || trimmedTitle.length < 3 || trimmedTitle.length > 120) {
+      nextErrors.title = 'Enter a concise report title (3 to 120 characters).'
     }
     if (!location.trim() || location.trim().length < 5) {
       nextErrors.location = 'Enter a clear street name or location (minimum 5 characters).'
@@ -119,11 +197,29 @@ export function ReportDamagePage() {
       nextErrors.description =
         'Provide a brief description of the damage and hazard (minimum 15 characters).'
     }
+
+    const latRaw = latitudeInput.trim()
+    const lngRaw = longitudeInput.trim()
+    if ((latRaw && !lngRaw) || (!latRaw && lngRaw)) {
+      nextErrors.coordinates = 'Provide both latitude and longitude together, or leave both blank.'
+    } else if (latRaw && lngRaw) {
+      const lat = Number(latRaw)
+      const lng = Number(lngRaw)
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+        nextErrors.coordinates = 'Latitude must be between -90 and 90.'
+      } else if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+        nextErrors.coordinates = 'Longitude must be between -180 and 180.'
+      }
+    }
+
     return nextErrors
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setSubmitError(null)
+    setSubmittedInfo(null)
+
     const validationErrors = validate()
     setErrors(validationErrors)
 
@@ -131,31 +227,47 @@ export function ReportDamagePage() {
       return
     }
 
+    const latRaw = latitudeInput.trim()
+    const lngRaw = longitudeInput.trim()
+    const parsedLat = latRaw ? Number(latRaw) : undefined
+    const parsedLng = lngRaw ? Number(lngRaw) : undefined
+
     setIsSubmitting(true)
     const { report, apiResult } = await createReport({
+      title: title.trim(),
       damageType,
+      severity,
       location: location.trim(),
       landmark: landmark.trim() || undefined,
       description: description.trim(),
+      latitude: parsedLat,
+      longitude: parsedLng,
       reportedBy: reportedBy.trim() || undefined,
       imageFile,
       imagePreviewUrl: imagePreview,
     })
     setIsSubmitting(false)
 
+    if (!report || apiResult.source !== 'api') {
+      setSubmitError(
+        apiResult.message ||
+          'Failed to submit report to the FastAPI backend. Nothing was saved to PostgreSQL.',
+      )
+      return
+    }
+
     setSubmittedInfo({
       report,
-      source: apiResult.source,
-      message:
-        apiResult.message ||
-        (apiResult.source === 'api'
-          ? 'Report submitted to the FastAPI backend.'
-          : 'Backend offline — saved locally for this demo session.'),
+      message: apiResult.message || 'Report saved to PostgreSQL.',
     })
 
-    // Reset form fields for another submission
+    // Reset form fields only after confirmed persistence
+    setTitle('')
+    setSeverity('Medium')
     setLocation('')
     setLandmark('')
+    setLatitudeInput('')
+    setLongitudeInput('')
     setDescription('')
     setReportedBy('')
     setImageFile(null)
@@ -167,6 +279,19 @@ export function ReportDamagePage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <SampleDataBanner compact />
 
+      {submitError && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 shadow-xs"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+          <div>
+            <h2 className="font-display font-bold text-red-950">Report Submission Failed</h2>
+            <p className="mt-0.5 text-xs sm:text-sm text-red-800">{submitError}</p>
+          </div>
+        </div>
+      )}
+
       {submittedInfo && (
         <div
           role="status"
@@ -177,7 +302,7 @@ export function ReportDamagePage() {
               <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#16A085]" />
               <div>
                 <h2 className="font-display text-base font-bold text-[#142B45]">
-                  Report Submitted — <span className="font-mono">{submittedInfo.report.id}</span>
+                  Report Saved — <span className="font-mono">#{submittedInfo.report.id}</span>
                 </h2>
                 <p className="mt-1 text-sm text-[#0E6A58]">{submittedInfo.message}</p>
               </div>
@@ -219,8 +344,8 @@ export function ReportDamagePage() {
               Road Damage Photograph <span className="text-red-600">*</span>
             </label>
             <p className="mt-0.5 text-xs text-slate-500">
-              Accepted formats: JPG, PNG, or WebP (max 8 MB). Avoid capturing people or license
-              plates.
+              Accepted formats: JPG, JPEG, PNG, or WebP (max 5 MB). Avoid capturing people or
+              license plates.
             </p>
 
             {!imagePreview ? (
@@ -244,7 +369,7 @@ export function ReportDamagePage() {
                 <input
                   id="damage-photo"
                   type="file"
-                  accept="image/*"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   className="sr-only"
                   onChange={handleImageChange}
                 />
@@ -313,39 +438,97 @@ export function ReportDamagePage() {
             )}
           </div>
 
-          {/* Damage Type */}
+          {/* Report Title */}
           <div>
-            <label htmlFor="damage-type" className="block text-sm font-semibold text-[#142B45]">
-              Damage Type <span className="text-red-600">*</span>
+            <label htmlFor="report-title" className="block text-sm font-semibold text-[#142B45]">
+              Report Title <span className="text-red-600">*</span>
             </label>
-            <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              {DAMAGE_TYPES.map((type) => {
-                const active = damageType === type
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => {
-                      setDamageType(type)
-                      setErrors((prev) => ({ ...prev, damageType: undefined }))
-                    }}
-                    className={`rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                      active
-                        ? 'border-[#142B45] bg-[#142B45] text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    {type}
-                  </button>
-                )
-              })}
-            </div>
-            {errors.damageType && (
-              <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
-                <AlertCircle className="h-3.5 w-3.5" />
-                {errors.damageType}
+            <input
+              id="report-title"
+              type="text"
+              value={title}
+              maxLength={120}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                setErrors((prev) => ({ ...prev, title: undefined }))
+              }}
+              placeholder="e.g., Deep pothole near bus bay entrance"
+              className={`mt-1.5 w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-[#0F1F33] placeholder:text-slate-400 focus:ring-2 focus:outline-none ${
+                errors.title
+                  ? 'border-red-400 focus:ring-red-200'
+                  : 'border-slate-300 focus:border-[#16A085] focus:ring-[#16A085]/20'
+              }`}
+            />
+            {errors.title ? (
+              <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                {errors.title}
               </p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-400">3 to 120 characters</p>
             )}
+          </div>
+
+          {/* Damage Type & Severity */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div>
+              <label htmlFor="damage-type" className="block text-sm font-semibold text-[#142B45]">
+                Damage Type <span className="text-red-600">*</span>
+              </label>
+              <div className="mt-2 grid grid-cols-2 gap-2.5">
+                {DAMAGE_TYPES.map((type) => {
+                  const active = damageType === type
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => {
+                        setDamageType(type)
+                        setErrors((prev) => ({ ...prev, damageType: undefined }))
+                      }}
+                      className={`rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                        active
+                          ? 'border-[#142B45] bg-[#142B45] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  )
+                })}
+              </div>
+              {errors.damageType && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  {errors.damageType}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#142B45]">
+                Estimated Severity <span className="text-red-600">*</span>
+              </label>
+              <div className="mt-2 grid grid-cols-2 gap-2.5">
+                {SEVERITY_LEVELS.map((level) => {
+                  const active = severity === level
+                  return (
+                    <button
+                      key={level}
+                      type="button"
+                      onClick={() => setSeverity(level)}
+                      className={`rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                        active
+                          ? 'border-[#16A085] bg-[#16A085] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {level}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Location & Landmark */}
@@ -393,6 +576,63 @@ export function ReportDamagePage() {
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#0F1F33] placeholder:text-slate-400 focus:border-[#16A085] focus:ring-2 focus:ring-[#16A085]/20 focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Optional GPS Coordinates */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-sm font-semibold text-[#142B45]">
+                GPS Coordinates{' '}
+                <span className="text-xs font-normal text-slate-400">
+                  (Optional — provide both or leave blank)
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={handleUseCurrentLocation}
+                disabled={isLocating}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#142B45] transition-colors hover:bg-slate-50 disabled:opacity-60"
+              >
+                {isLocating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Compass className="h-3.5 w-3.5 text-[#16A085]" />
+                )}
+                Use Current GPS
+              </button>
+            </div>
+            <div className="mt-2 grid gap-4 sm:grid-cols-2">
+              <input
+                type="number"
+                step="any"
+                value={latitudeInput}
+                onChange={(e) => {
+                  setLatitudeInput(e.target.value)
+                  setErrors((prev) => ({ ...prev, coordinates: undefined }))
+                }}
+                placeholder="Latitude (e.g., 12.9716)"
+                aria-label="Latitude"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#0F1F33] placeholder:text-slate-400 focus:border-[#16A085] focus:ring-2 focus:ring-[#16A085]/20 focus:outline-none"
+              />
+              <input
+                type="number"
+                step="any"
+                value={longitudeInput}
+                onChange={(e) => {
+                  setLongitudeInput(e.target.value)
+                  setErrors((prev) => ({ ...prev, coordinates: undefined }))
+                }}
+                placeholder="Longitude (e.g., 77.5946)"
+                aria-label="Longitude"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#0F1F33] placeholder:text-slate-400 focus:border-[#16A085] focus:ring-2 focus:ring-[#16A085]/20 focus:outline-none"
+              />
+            </div>
+            {errors.coordinates && (
+              <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                {errors.coordinates}
+              </p>
+            )}
           </div>
 
           {/* Description */}
@@ -446,8 +686,12 @@ export function ReportDamagePage() {
           {/* Actions */}
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
             <p className="text-xs text-slate-500">
-              Submits to <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">POST /reports/</code>{' '}
-              with automatic demo-session fallback if offline.
+              Uploads photo to{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">
+                POST /reports/upload-image
+              </code>{' '}
+              then persists report via{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">POST /reports/</code>.
             </p>
             <button
               type="submit"

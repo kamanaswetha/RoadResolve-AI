@@ -27,15 +27,19 @@ function MapFlyTo({ target }: { target: [number, number] | null }) {
 }
 
 export function MapPage() {
-  const { reports } = useReports()
+  const { reports, dataSource } = useReports()
   const [statusFilter, setStatusFilter] = useState<RepairStatus | 'All'>('All')
   const [selectedReport, setSelectedReport] = useState<RoadReport | null>(null)
 
   const filteredReports = useMemo(() => {
-    return reports.filter((r) => statusFilter === 'All' || r.status === statusFilter)
+    return reports.filter(
+      (r) =>
+        Boolean(r.coordinates) &&
+        (statusFilter === 'All' || r.status === statusFilter),
+    )
   }, [reports, statusFilter])
 
-  const flyTarget: [number, number] | null = selectedReport
+  const flyTarget: [number, number] | null = selectedReport?.coordinates
     ? [selectedReport.coordinates.lat, selectedReport.coordinates.lng]
     : null
 
@@ -47,8 +51,10 @@ export function MapPage() {
         <div className="flex items-center gap-2 text-xs text-slate-600 sm:text-sm">
           <MapPin className="h-4 w-4 text-[#16A085]" />
           <span>
-            Showing <strong className="text-[#142B45]">{filteredReports.length}</strong> sample
-            road damage locations (Bengaluru illustrative coordinates)
+            Showing <strong className="text-[#142B45]">{filteredReports.length}</strong>{' '}
+            {dataSource === 'api'
+              ? 'persisted road damage locations with GPS coordinates'
+              : 'sample road damage locations (Bengaluru illustrative coordinates)'}
           </span>
         </div>
 
@@ -90,6 +96,7 @@ export function MapPage() {
               <MapFlyTo target={flyTarget} />
 
               {filteredReports.map((report) => {
+                if (!report.coordinates) return null
                 const isSelected = selectedReport?.id === report.id
                 return (
                   <Marker
@@ -204,7 +211,9 @@ export function MapPage() {
                     <p className="mt-0.5 truncate text-xs text-slate-500">{report.location}</p>
                     <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
                       <span className="font-mono">
-                        {report.coordinates.lat.toFixed(4)}, {report.coordinates.lng.toFixed(4)}
+                        {report.coordinates
+                          ? `${report.coordinates.lat.toFixed(4)}, ${report.coordinates.lng.toFixed(4)}`
+                          : 'No GPS'}
                       </span>
                       <SeverityBadge severity={report.severity} />
                     </div>

@@ -2,6 +2,7 @@ import { createContext } from 'react'
 import type {
   ApiResult,
   BackendConnectionState,
+  BackendRepairStatusUpdateResponse,
   CreateReportPayload,
   DataSource,
   RepairStatus,
@@ -15,14 +16,14 @@ export interface ReportsContextValue {
   connection: BackendConnectionState
   refreshFromBackend: () => Promise<void>
   createReport: (payload: CreateReportPayload) => Promise<{
-    report: RoadReport
-    apiResult: ApiResult<unknown | null>
+    report: RoadReport | null
+    apiResult: ApiResult<RoadReport | null>
   }>
   updateReportStatus: (
     reportId: string,
     status: RepairStatus,
     note?: string,
-  ) => Promise<ApiResult<unknown | null>>
+  ) => Promise<ApiResult<BackendRepairStatusUpdateResponse | null>>
   getReportById: (reportId: string) => RoadReport | undefined
 }
 
