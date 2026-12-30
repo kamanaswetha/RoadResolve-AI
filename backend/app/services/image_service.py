@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.schemas.report import ImageUploadResponse
@@ -103,8 +104,10 @@ def _verify_image_content(contents: bytes) -> tuple[str, str]:
     return PILLOW_FORMAT_METADATA[detected_format]
 
 
-async def save_uploaded_image(file: UploadFile) -> ImageUploadResponse:
-    """Validate an uploaded road image and store it with a UUID filename."""
+async def validate_and_read_image(
+    file: UploadFile,
+) -> tuple[bytes, str, str, str]:
+    """Validate an uploaded image via metadata, 5 MB limit, and Pillow checks."""
     original_filename = Path(file.filename).name if file.filename else ""
     if not original_filename:
         raise HTTPException(
@@ -114,7 +117,18 @@ async def save_uploaded_image(file: UploadFile) -> ImageUploadResponse:
 
     _validate_image_metadata(original_filename, file.content_type)
     contents = await _read_upload_with_limit(file, settings.MAX_IMAGE_SIZE_BYTES)
-    canonical_ext, verified_content_type = _verify_image_content(contents)
+    canonical_ext, verified_content_type = await run_in_threadpool(
+        _verify_image_content,
+        contents,
+    )
+    return contents, original_filename, canonical_ext, verified_content_type
+
+
+async def save_uploaded_image(file: UploadFile) -> ImageUploadResponse:
+    """Validate an uploaded road image and store it with a UUID filename."""
+    contents, original_filename, canonical_ext, verified_content_type = (
+        await validate_and_read_image(file)
+    )
 
     image_id = str(uuid.uuid4())
     stored_filename = f"{image_id}{canonical_ext}"

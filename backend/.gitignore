@@ -18,3 +18,8 @@ htmlcov/
 # IDE files
 .vscode/
 .idea/
+
+# Local AI model weights
+models/*.onnx
+models/*.pt
+models/*.pth

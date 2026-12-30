@@ -1,23 +1,37 @@
 """API routes for AI-powered road damage detection."""
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 
-from app.services.detection_service import analyze_road_image, get_detection_status
+from app.schemas.detection import DetectionAnalyzeResponse, DetectionStatusResponse
+from app.services.detection_service import (
+    ModelUnavailableError,
+    analyze_road_image_bytes,
+    get_detection_status,
+)
+from app.services.image_service import validate_and_read_image
 
 router = APIRouter(prefix="/detection", tags=["AI Detection"])
 
 
-@router.get("/status")
-def detection_status() -> dict[str, object]:
-    """Return the readiness status of the AI detection service."""
+@router.get("/status", response_model=DetectionStatusResponse)
+def detection_status() -> DetectionStatusResponse:
+    """Return the readiness status of the Sparrow ONNX AI detection service."""
     return get_detection_status()
 
 
-@router.post("/analyze")
-def analyze_image(file: UploadFile = File(...)) -> dict[str, object]:
-    """Accept a road image upload for AI damage detection (not yet implemented)."""
-    filename = file.filename or "uploaded_image"
+@router.post("/analyze", response_model=DetectionAnalyzeResponse)
+async def analyze_image(
+    file: UploadFile = File(...),
+) -> DetectionAnalyzeResponse:
+    """Validate an uploaded road image and run Sparrow ONNX CPU inference."""
     try:
-        return analyze_road_image(filename)
-    except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc)) from exc
+        contents, _, _, _ = await validate_and_read_image(file)
+        return await run_in_threadpool(analyze_road_image_bytes, contents)
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    finally:
+        await file.close()
