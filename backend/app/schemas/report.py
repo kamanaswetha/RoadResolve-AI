@@ -50,6 +50,17 @@ class ReportBase(BaseModel):
     reported_by: Optional[str] = Field(default=None, max_length=120)
     image_id: Optional[str] = Field(default=None)
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def strip_and_validate_title(cls, value: object) -> object:
+        """Strip surrounding whitespace and reject whitespace-only titles."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("title must not be empty or whitespace only.")
+            return stripped
+        return value
+
     @field_validator("image_id")
     @classmethod
     def validate_image_id(cls, value: Optional[str]) -> Optional[str]:
@@ -87,6 +98,7 @@ class ReportResponse(ReportBase):
 
     id: int
     status: RepairStatus = RepairStatus.REPORTED
+    repair_notes: Optional[str] = Field(default=None, max_length=500)
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -94,12 +106,12 @@ class ReportResponse(ReportBase):
 
 
 class ReportCreateResponse(BaseModel):
-    """Validation-stage response for report creation (persistence pending)."""
+    """Structured response returned after persisting a road damage report."""
 
     success: bool = True
-    persisted: bool = False
+    persisted: bool = True
     message: str
-    report: ReportCreate
+    report: ReportResponse
 
 
 class ReportListResponse(BaseModel):
@@ -110,12 +122,13 @@ class ReportListResponse(BaseModel):
 
 
 class RepairStatusUpdateResponse(BaseModel):
-    """Validation-stage response for repair status updates (persistence pending)."""
+    """Structured response returned after updating repair status."""
 
-    persisted: bool = False
+    persisted: bool = True
     report_id: int
     requested_status: RepairStatus
     notes: Optional[str] = None
+    updated_at: Optional[datetime] = None
     message: str
 
 

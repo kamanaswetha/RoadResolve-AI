@@ -43,5 +43,14 @@ class Settings:
     UPLOAD_DIR: Path = BASE_DIR / "uploads"
     MAX_IMAGE_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
 
+    def get_database_url(self) -> str:
+        """Return normalized DATABASE_URL configured for the psycopg2 driver."""
+        url = self.DATABASE_URL.strip()
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql://", 1)
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return url
+
 
 settings = Settings()

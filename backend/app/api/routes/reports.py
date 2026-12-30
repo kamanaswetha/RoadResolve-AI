@@ -1,24 +1,29 @@
 """API routes for submitting and viewing road damage reports."""
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, UploadFile, status
+from sqlalchemy.orm import Session
 
+from app.db.session import get_db
 from app.schemas.report import (
     ImageUploadResponse,
     ReportCreate,
     ReportCreateResponse,
     ReportListResponse,
+    ReportResponse,
 )
+from app.services import report_service
 from app.services.image_service import ensure_uploaded_image_exists, save_uploaded_image
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 
 @router.get("/", response_model=ReportListResponse)
-def list_reports() -> ReportListResponse:
-    """List road damage reports (placeholder until database integration)."""
+def list_reports(db: Session = Depends(get_db)) -> ReportListResponse:
+    """List stored road damage reports, newest first."""
+    reports = report_service.list_reports(db)
     return ReportListResponse(
-        items=[],
-        message="Report listing will be available once the database is connected.",
+        items=[ReportResponse.model_validate(item) for item in reports],
+        message=f"Retrieved {len(reports)} report(s).",
     )
 
 
@@ -27,19 +32,20 @@ def list_reports() -> ReportListResponse:
     response_model=ReportCreateResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_report(payload: ReportCreate) -> ReportCreateResponse:
-    """Validate a road damage report payload (database persistence pending)."""
+def create_report(
+    payload: ReportCreate,
+    db: Session = Depends(get_db),
+) -> ReportCreateResponse:
+    """Validate and persist a new road damage report in PostgreSQL."""
     if payload.image_id is not None:
         ensure_uploaded_image_exists(payload.image_id)
 
+    saved_report = report_service.create_report(db, payload)
     return ReportCreateResponse(
         success=True,
-        persisted=False,
-        message=(
-            "Report payload validated (temporary validation-stage response; "
-            "database persistence is not connected yet)."
-        ),
-        report=payload,
+        persisted=True,
+        message="Report created and persisted in PostgreSQL.",
+        report=ReportResponse.model_validate(saved_report),
     )
 
 
