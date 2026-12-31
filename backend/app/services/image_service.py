@@ -155,8 +155,8 @@ async def save_uploaded_image(file: UploadFile) -> ImageUploadResponse:
     )
 
 
-def ensure_uploaded_image_exists(image_id: str) -> None:
-    """Verify that image_id is a valid UUID matching an uploaded image file."""
+def resolve_uploaded_image_path(image_id: str) -> tuple[Path, str]:
+    """Resolve a validated UUID image_id to its stored file path and MIME type."""
     try:
         normalized_id = str(uuid.UUID(image_id.strip()))
     except ValueError as exc:
@@ -165,12 +165,30 @@ def ensure_uploaded_image_exists(image_id: str) -> None:
             detail="image_id must be a valid UUID string.",
         ) from exc
 
-    upload_dir = settings.UPLOAD_DIR
-    for ext, _ in PILLOW_FORMAT_METADATA.values():
-        if (upload_dir / f"{normalized_id}{ext}").is_file():
-            return
+    upload_dir = settings.UPLOAD_DIR.resolve()
+    for ext, media_type in PILLOW_FORMAT_METADATA.values():
+        candidate = (upload_dir / f"{normalized_id}{ext}").resolve()
+        if candidate.is_relative_to(upload_dir) and candidate.is_file():
+            return candidate, media_type
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Uploaded image '{normalized_id}' was not found.",
     )
+
+
+def build_image_url(image_id: str | None) -> str | None:
+    """Return the relative API retrieval path for an uploaded image UUID."""
+    if not image_id:
+        return None
+    try:
+        normalized_id = str(uuid.UUID(image_id.strip()))
+    except ValueError:
+        return None
+    api_prefix = settings.API_PREFIX.rstrip("/")
+    return f"{api_prefix}/reports/images/{normalized_id}"
+
+
+def ensure_uploaded_image_exists(image_id: str) -> None:
+    """Verify that image_id is a valid UUID matching an uploaded image file."""
+    resolve_uploaded_image_path(image_id)

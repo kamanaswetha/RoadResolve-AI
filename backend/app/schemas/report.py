@@ -97,6 +97,7 @@ class ReportResponse(ReportBase):
     """Schema returned for stored road damage reports."""
 
     id: int
+    image_url: Optional[str] = None
     status: RepairStatus = RepairStatus.REPORTED
     repair_notes: Optional[str] = Field(default=None, max_length=500)
     created_at: datetime
@@ -142,3 +143,31 @@ class ImageUploadResponse(BaseModel):
     storage_path: str
     file_size: int
     content_type: str
+
+
+class DuplicateCheckRequest(BaseModel):
+    """Request payload for checking nearby potential duplicate reports."""
+
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+    damage_type: DamageType
+    max_distance_metres: Optional[float] = Field(default=None, ge=1.0, le=5000.0)
+
+
+class DuplicateCandidateResponse(BaseModel):
+    """Single nearby report that may represent the same road damage issue."""
+
+    report: ReportResponse
+    distance_metres: float
+    is_resolved: bool
+    match_reason: str
+
+
+class DuplicateCheckResponse(BaseModel):
+    """Structured response returned by POST /api/v1/reports/check-duplicates."""
+
+    checked: bool = True
+    has_possible_duplicates: bool
+    threshold_metres: float
+    candidates: list[DuplicateCandidateResponse] = Field(default_factory=list)
+    message: str

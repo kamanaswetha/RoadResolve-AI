@@ -57,15 +57,15 @@ export function Footer() {
                   Admin Dashboard
                 </Link>
               </li>
-              <li className="text-slate-400">FastAPI Integration Ready</li>
+              <li className="text-slate-400">AI-Assisted Detection</li>
               <li className="text-slate-400">OpenStreetMap + Leaflet</li>
             </ul>
           </div>
         </div>
 
         <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 text-xs text-slate-400 sm:flex-row sm:items-center">
-          <p>© {new Date().getFullYear()} RoadResolve College Project. Built for academic demonstration.</p>
-          <p>React · TypeScript · Tailwind CSS · FastAPI Ready</p>
+          <p>© {new Date().getFullYear()} RoadResolve. Civic Road Monitoring &amp; Repair Tracking.</p>
+          <p>Built for Smarter Civic Road Maintenance</p>
         </div>
       </div>
     </footer>

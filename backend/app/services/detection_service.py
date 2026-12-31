@@ -131,23 +131,27 @@ def get_detection_status() -> DetectionStatusResponse:
         )
 
 
-def _preprocess_image(
-    image_bytes: bytes,
-    in_h: int,
-    in_w: int,
-) -> tuple[np.ndarray, int, int, int, int, int, int]:
-    """Apply Sparrow EXIF transpose, RGB conversion, and 640x640 letterbox."""
+def _load_rgb_image(image_bytes: bytes) -> Image.Image:
+    """Decode image bytes, apply EXIF orientation, and convert to RGB."""
     with Image.open(BytesIO(image_bytes)) as opened:
         raw_im = opened.copy()
     try:
         raw_im = ImageOps.exif_transpose(raw_im)
     except Exception:
         pass
+    return raw_im.convert("RGB")
 
-    rgb = raw_im.convert("RGB")
+
+def _prepare_tensor(
+    rgb: Image.Image,
+    in_h: int,
+    in_w: int,
+    scale_factor: float = 1.0,
+) -> tuple[np.ndarray, int, int, int, int, int, int]:
+    """Letterbox an RGB image onto a 114-padded NCHW float32 tensor."""
     orig_w, orig_h = rgb.size
 
-    scale = min(in_w / max(1.0, orig_w), in_h / max(1.0, orig_h))
+    scale = min(in_w / max(1.0, orig_w), in_h / max(1.0, orig_h)) * scale_factor
     nw, nh = max(1, round(orig_w * scale)), max(1, round(orig_h * scale))
     left, top = (in_w - nw) // 2, (in_h - nh) // 2
 
@@ -162,6 +166,17 @@ def _preprocess_image(
         1.0 / 255.0
     )
     return tensor, orig_w, orig_h, nw, nh, left, top
+
+
+def _preprocess_image(
+    image_bytes: bytes,
+    in_h: int,
+    in_w: int,
+    scale_factor: float = 1.0,
+) -> tuple[np.ndarray, int, int, int, int, int, int]:
+    """Apply Sparrow EXIF transpose, RGB conversion, and 640x640 letterbox."""
+    rgb = _load_rgb_image(image_bytes)
+    return _prepare_tensor(rgb, in_h, in_w, scale_factor=scale_factor)
 
 
 def _postprocess_detections(
@@ -290,21 +305,23 @@ def _postprocess_detections(
     return items
 
 
-def analyze_road_image_bytes(image_bytes: bytes) -> DetectionAnalyzeResponse:
-    """Run Sparrow ONNX CPU inference on validated image bytes."""
-    loaded = _get_or_load_session()
-    tensor, orig_w, orig_h, nw, nh, left, top = _preprocess_image(
-        image_bytes, loaded.in_h, loaded.in_w
+def _run_inference_pass(
+    loaded: _SparrowSession,
+    rgb: Image.Image,
+    *,
+    scale_factor: float,
+    conf_thres: float,
+) -> list[DetectionItem]:
+    """Run a single ONNX Runtime pass and postprocess detections to original coords."""
+    tensor, orig_w, orig_h, nw, nh, left, top = _prepare_tensor(
+        rgb, loaded.in_h, loaded.in_w, scale_factor=scale_factor
     )
-
-    t0 = time.perf_counter()
     try:
         outs = loaded.session.run(None, {loaded.input_name: tensor})
     except Exception as exc:
         raise ModelUnavailableError("AI detection inference failed.") from exc
-    infer_ms = (time.perf_counter() - t0) * 1000.0
 
-    detections = _postprocess_detections(
+    return _postprocess_detections(
         raw_output=outs[0],
         class_names=loaded.class_names,
         orig_w=orig_w,
@@ -313,10 +330,47 @@ def analyze_road_image_bytes(image_bytes: bytes) -> DetectionAnalyzeResponse:
         nh=nh,
         left=left,
         top=top,
-        conf_thres=settings.DETECTION_CONFIDENCE_THRESHOLD,
+        conf_thres=conf_thres,
         iou_thres=settings.DETECTION_IOU_THRESHOLD,
         max_det=settings.DETECTION_MAX_DET,
     )
+
+
+def analyze_road_image_bytes(image_bytes: bytes) -> DetectionAnalyzeResponse:
+    """Run Sparrow ONNX CPU inference with controlled zoomed-out D40 fallback."""
+    loaded = _get_or_load_session()
+    rgb = _load_rgb_image(image_bytes)
+    orig_w, orig_h = rgb.size
+
+    t0 = time.perf_counter()
+    detections = _run_inference_pass(
+        loaded,
+        rgb,
+        scale_factor=1.0,
+        conf_thres=settings.DETECTION_CONFIDENCE_THRESHOLD,
+    )
+
+    if not detections and settings.DETECTION_ENABLE_FALLBACK:
+        fallback_min_conf = max(
+            settings.DETECTION_CONFIDENCE_THRESHOLD,
+            settings.DETECTION_FALLBACK_MIN_CONFIDENCE,
+        )
+        fallback_items = _run_inference_pass(
+            loaded,
+            rgb,
+            scale_factor=settings.DETECTION_FALLBACK_SCALE,
+            conf_thres=fallback_min_conf,
+        )
+        detections = [
+            item
+            for item in fallback_items
+            if item.class_code == "D40"
+            and item.confidence >= fallback_min_conf
+            and item.bbox.x2 > item.bbox.x1
+            and item.bbox.y2 > item.bbox.y1
+        ]
+
+    infer_ms = (time.perf_counter() - t0) * 1000.0
 
     damage_detected = len(detections) > 0
     suggested_type = detections[0].mapped_damage_type if damage_detected else None

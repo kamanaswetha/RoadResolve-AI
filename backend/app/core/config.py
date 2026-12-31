@@ -18,6 +18,11 @@ DEFAULT_CORS_ORIGINS = [
 DEFAULT_DETECTION_CONFIDENCE_THRESHOLD = 0.25
 DEFAULT_DETECTION_IOU_THRESHOLD = 0.65
 DEFAULT_DETECTION_MAX_DET = 100
+DEFAULT_DETECTION_ENABLE_FALLBACK = True
+DEFAULT_DETECTION_FALLBACK_SCALE = 0.65
+DEFAULT_DETECTION_FALLBACK_MIN_CONFIDENCE = 0.55
+DEFAULT_DUPLICATE_DISTANCE_METRES = 50.0
+DEFAULT_ADMIN_TOKEN_EXPIRE_MINUTES = 60
 
 
 def _parse_csv_list(raw_value: str, default: list[str]) -> list[str]:
@@ -88,6 +93,20 @@ def _parse_int_setting(
     return value
 
 
+def _parse_bool_setting(name: str, raw_value: str, default: bool) -> bool:
+    """Parse a boolean environment setting, falling back on blank values."""
+    cleaned = raw_value.strip().lower()
+    if not cleaned:
+        return default
+    if cleaned in {"1", "true", "yes", "on"}:
+        return True
+    if cleaned in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(
+        f"Invalid {name} configuration {raw_value!r}: expected a boolean (true/false)."
+    )
+
+
 class Settings:
     """Central configuration settings for the RoadResolve API."""
 
@@ -134,6 +153,55 @@ class Settings:
         DEFAULT_DETECTION_MAX_DET,
         min_value=1,
     )
+    DETECTION_ENABLE_FALLBACK: bool = _parse_bool_setting(
+        "DETECTION_ENABLE_FALLBACK",
+        os.getenv("DETECTION_ENABLE_FALLBACK", ""),
+        DEFAULT_DETECTION_ENABLE_FALLBACK,
+    )
+    DETECTION_FALLBACK_SCALE: float = _parse_float_setting(
+        "DETECTION_FALLBACK_SCALE",
+        os.getenv("DETECTION_FALLBACK_SCALE", ""),
+        DEFAULT_DETECTION_FALLBACK_SCALE,
+        min_value=0.25,
+        max_value=1.0,
+    )
+    DETECTION_FALLBACK_MIN_CONFIDENCE: float = _parse_float_setting(
+        "DETECTION_FALLBACK_MIN_CONFIDENCE",
+        os.getenv("DETECTION_FALLBACK_MIN_CONFIDENCE", ""),
+        DEFAULT_DETECTION_FALLBACK_MIN_CONFIDENCE,
+        min_value=0.0,
+        max_value=1.0,
+    )
+    DUPLICATE_DISTANCE_METRES: float = _parse_float_setting(
+        "DUPLICATE_DISTANCE_METRES",
+        os.getenv("DUPLICATE_DISTANCE_METRES", ""),
+        DEFAULT_DUPLICATE_DISTANCE_METRES,
+        min_value=1.0,
+        max_value=5000.0,
+    )
+
+    # Admin authentication settings (fail closed if missing/invalid)
+    ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "").strip()
+    ADMIN_PASSWORD_HASH: str = os.getenv("ADMIN_PASSWORD_HASH", "").strip()
+    ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "").strip()
+    ADMIN_TOKEN_EXPIRE_MINUTES: int = _parse_int_setting(
+        "ADMIN_TOKEN_EXPIRE_MINUTES",
+        os.getenv("ADMIN_TOKEN_EXPIRE_MINUTES", ""),
+        DEFAULT_ADMIN_TOKEN_EXPIRE_MINUTES,
+        min_value=5,
+    )
+
+    def is_admin_auth_configured(self) -> bool:
+        """Return True only when admin username, bcrypt hash, and >=32B JWT secret are set."""
+        if not self.ADMIN_USERNAME:
+            return False
+        if not self.ADMIN_PASSWORD_HASH.startswith(("$2a$", "$2b$", "$2y$")):
+            return False
+        if len(self.ADMIN_PASSWORD_HASH) < 59:
+            return False
+        if len(self.ADMIN_JWT_SECRET.encode("utf-8")) < 32:
+            return False
+        return True
 
     def get_database_url(self) -> str:
         """Return normalized DATABASE_URL configured for the psycopg2 driver."""

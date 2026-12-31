@@ -158,7 +158,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
         return {
           data: null,
           source: 'sample' as const,
-          message: `Sample report ${reportId} updated locally only (mock IDs are not sent to PostgreSQL).`,
+          message: `Sample report ${reportId} updated for preview only.`,
         }
       }
 
@@ -188,7 +188,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
                 timestamp: updatedTimestamp,
                 note:
                   persistedNotes?.trim() ||
-                  `Status persisted as ${persistedStatus} in PostgreSQL.`,
+                  `Repair status updated to ${persistedStatus}.`,
                 actor: 'Municipal Authority (Admin)',
               },
             ],

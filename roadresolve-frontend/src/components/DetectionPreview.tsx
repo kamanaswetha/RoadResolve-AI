@@ -125,11 +125,11 @@ export function DetectionPreview({
               >
                 {detectionResult.damage_detected
                   ? `${detections.length} region${detections.length === 1 ? '' : 's'} detected`
-                  : 'No damage detected'}
+                  : 'No confident detection'}
               </span>
               {suggestedLabel && (
                 <span className="text-slate-600">
-                  Suggested category:{' '}
+                  AI suggested category:{' '}
                   <strong className="text-[#142B45]">{suggestedLabel}</strong>
                 </span>
               )}
@@ -143,8 +143,8 @@ export function DetectionPreview({
           {detections.length === 0 ? (
             <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-600">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-              {detectionResult.message ||
-                'No road damage detected above the confidence threshold.'}
+              No road damage was detected with sufficient confidence. You can still select the
+              damage category manually and continue reporting.
             </p>
           ) : (
             <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
@@ -175,6 +175,11 @@ export function DetectionPreview({
               })}
             </ul>
           )}
+
+          <p className="mt-2.5 border-t border-slate-200/80 pt-2 text-[11px] text-slate-500">
+            Supported AI classes: potholes (D40) and cracks (D00, D10, D20). Other damage types
+            such as uneven road or surface wear must be selected manually.
+          </p>
         </div>
       )}
     </div>

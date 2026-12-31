@@ -29,7 +29,7 @@ export async function fetchRepairsFromApi(): Promise<ApiResult<RoadReport[] | nu
       data: mappedRepairs,
       rawPayload: response.data,
       source: 'api',
-      message: response.data.message || 'Connected to GET /repairs/',
+      message: response.data.message || 'Repair records loaded.',
     }
   } catch (error) {
     return {
@@ -77,7 +77,7 @@ export async function updateRepairStatusOnApi(
       source: 'api',
       message:
         response.data.message ||
-        `Status updated via PATCH /repairs/${reportId}/status.`,
+        `Repair status updated to ${status}.`,
     }
   } catch (error) {
     return {

@@ -1,6 +1,8 @@
 """Integration tests for report title validation and repair status persistence."""
 
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -9,7 +11,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 
+import bcrypt
+from PIL import Image
 from sqlalchemy import delete
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -53,6 +58,16 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
         port = _find_free_port()
         cls.base_url = f"http://127.0.0.1:{port}"
         cls.created_report_ids = []
+        cls._test_admin_user = "test-admin"
+        cls._test_admin_pass = "TestAdminPass!2026"
+        env = os.environ.copy()
+        env["ADMIN_USERNAME"] = cls._test_admin_user
+        env["ADMIN_PASSWORD_HASH"] = bcrypt.hashpw(
+            cls._test_admin_pass.encode("utf-8"),
+            bcrypt.gensalt(),
+        ).decode("utf-8")
+        env["ADMIN_JWT_SECRET"] = "test-only-jwt-secret-key-at-least-32-bytes-long!"
+        env["ADMIN_TOKEN_EXPIRE_MINUTES"] = "60"
         cls.server_proc = subprocess.Popen(
             [
                 sys.executable,
@@ -66,6 +81,7 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
                 "--port",
                 str(port),
             ],
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
@@ -109,12 +125,15 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
         method: str,
         url: str,
         payload: dict | None = None,
+        token: str | None = None,
     ) -> tuple[int, dict]:
         headers: dict[str, str] = {}
         data = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
 
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
@@ -122,6 +141,17 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read().decode("utf-8"))
+
+    @classmethod
+    def _login_admin(cls) -> str:
+        code, body = cls._request(
+            "POST",
+            f"{cls.base_url}/api/v1/auth/login",
+            {"username": cls._test_admin_user, "password": cls._test_admin_pass},
+        )
+        if code != 200:
+            raise RuntimeError(f"Test admin login failed: {code} {body}")
+        return str(body["access_token"])
 
     def test_whitespace_only_title_returns_422(self) -> None:
         for invalid_title in ("   ", "\t\n  ", "  ab  "):
@@ -170,11 +200,14 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
         report_id = create_body["report"]["id"]
         self.created_report_ids.append(report_id)
 
+        token = self._login_admin()
+
         # 1. Add initial repair notes
         code, patch1 = self._request(
             "PATCH",
             f"{self.base_url}/api/v1/repairs/{report_id}/status",
             {"status": "verified", "notes": "Engineer verified crack depth"},
+            token=token,
         )
         self.assertEqual(code, 200)
         self.assertTrue(patch1["persisted"])
@@ -186,6 +219,7 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
             "PATCH",
             f"{self.base_url}/api/v1/repairs/{report_id}/status",
             {"status": "in_progress"},
+            token=token,
         )
         self.assertEqual(code, 200)
         self.assertTrue(patch2["persisted"])
@@ -197,6 +231,7 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
             "PATCH",
             f"{self.base_url}/api/v1/repairs/{report_id}/status",
             {"status": "resolved", "notes": "Patch completed and cured"},
+            token=token,
         )
         self.assertEqual(code, 200)
         self.assertTrue(patch3["persisted"])
@@ -215,12 +250,193 @@ class ReportsAndRepairsAPITest(unittest.TestCase):
         self.assertEqual(matched["repair_notes"], "Patch completed and cured")
 
     def test_missing_report_returns_404(self) -> None:
+        token = self._login_admin()
         code, _ = self._request(
             "PATCH",
             f"{self.base_url}/api/v1/repairs/99999999/status",
             {"status": "in_progress"},
+            token=token,
         )
         self.assertEqual(code, 404)
+
+    def test_uploaded_image_retrieval_and_report_image_url(self) -> None:
+        buf = BytesIO()
+        Image.new("RGB", (16, 16), color=(20, 120, 200)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        boundary = f"----RoadResolveImgTest{uuid.uuid4().hex}"
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="test-road.png"\r\n'
+            "Content-Type: image/png\r\n\r\n"
+        ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        upload_req = urllib.request.Request(
+            f"{self.base_url}/api/v1/reports/upload-image",
+            data=body,
+            method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        with urllib.request.urlopen(upload_req, timeout=5) as resp:
+            self.assertEqual(resp.status, 201)
+            upload_data = json.loads(resp.read().decode("utf-8"))
+
+        image_id = upload_data["image_id"]
+        stored_path = BACKEND_DIR / upload_data["storage_path"]
+        try:
+            # Report creation returns image_url referencing the retrieval endpoint
+            code, create_body = self._request(
+                "POST",
+                f"{self.base_url}/api/v1/reports/",
+                {
+                    "title": "Image retrieval test report",
+                    "damage_type": "pothole",
+                    "severity": "medium",
+                    "image_id": image_id,
+                },
+            )
+            self.assertEqual(code, 201)
+            report = create_body["report"]
+            self.created_report_ids.append(report["id"])
+            expected_url = f"/api/v1/reports/images/{image_id}"
+            self.assertEqual(report["image_url"], expected_url)
+
+            # Report listing also exposes image_url
+            list_code, list_body = self._request("GET", f"{self.base_url}/api/v1/reports/")
+            self.assertEqual(list_code, 200)
+            matched = next(item for item in list_body["items"] if item["id"] == report["id"])
+            self.assertEqual(matched["image_url"], expected_url)
+
+            # Direct image retrieval returns exact image bytes and MIME type
+            with urllib.request.urlopen(f"{self.base_url}{expected_url}", timeout=5) as img_resp:
+                self.assertEqual(img_resp.status, 200)
+                self.assertEqual(img_resp.headers.get_content_type(), "image/png")
+                self.assertEqual(img_resp.read(), png_bytes)
+
+            # Missing UUID returns 404
+            missing_id = str(uuid.uuid4())
+            missing_code, _ = self._request(
+                "GET", f"{self.base_url}/api/v1/reports/images/{missing_id}"
+            )
+            self.assertEqual(missing_code, 404)
+
+            # Invalid UUID returns 422
+            bad_code, _ = self._request(
+                "GET", f"{self.base_url}/api/v1/reports/images/not-a-valid-uuid"
+            )
+            self.assertEqual(bad_code, 422)
+        finally:
+            if stored_path.exists():
+                stored_path.unlink()
+
+    def test_duplicate_detection_distance_category_null_coords_and_resolved(self) -> None:
+        base_lat, base_lng = 16.578700, 82.006100
+
+        # 1. Active same-category report ~15 m away (should match first)
+        c1, b1 = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/",
+            {
+                "title": "Active nearby pothole",
+                "damage_type": "pothole",
+                "severity": "high",
+                "latitude": base_lat + 0.00013,
+                "longitude": base_lng,
+                "address": "Clocktower Junction",
+            },
+        )
+        self.assertEqual(c1, 201)
+        active_id = b1["report"]["id"]
+        self.created_report_ids.append(active_id)
+
+        # 2. Resolved same-category report ~5 m away (closer, but sorted after active and flagged)
+        c2, b2 = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/",
+            {
+                "title": "Resolved nearby pothole",
+                "damage_type": "pothole",
+                "severity": "medium",
+                "latitude": base_lat + 0.00004,
+                "longitude": base_lng,
+            },
+        )
+        self.assertEqual(c2, 201)
+        resolved_id = b2["report"]["id"]
+        self.created_report_ids.append(resolved_id)
+        patch_code, _ = self._request(
+            "PATCH",
+            f"{self.base_url}/api/v1/repairs/{resolved_id}/status",
+            {"status": "resolved", "notes": "Fixed last week"},
+            token=self._login_admin(),
+        )
+        self.assertEqual(patch_code, 200)
+
+        # 3. Different-category report at exact same coords (should NOT match)
+        c3, b3 = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/",
+            {
+                "title": "Nearby crack not pothole",
+                "damage_type": "crack",
+                "severity": "low",
+                "latitude": base_lat,
+                "longitude": base_lng,
+            },
+        )
+        self.assertEqual(c3, 201)
+        self.created_report_ids.append(b3["report"]["id"])
+
+        # 4. Far same-category report (~150 m away, outside 50 m default)
+        c4, b4 = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/",
+            {
+                "title": "Far away pothole",
+                "damage_type": "pothole",
+                "severity": "medium",
+                "latitude": base_lat + 0.0014,
+                "longitude": base_lng,
+            },
+        )
+        self.assertEqual(c4, 201)
+        self.created_report_ids.append(b4["report"]["id"])
+
+        # 5. Same-category report WITHOUT coordinates (must NOT match)
+        c5, b5 = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/",
+            {
+                "title": "Manual address only pothole",
+                "damage_type": "pothole",
+                "severity": "medium",
+                "address": "Clocktower Junction",
+            },
+        )
+        self.assertEqual(c5, 201)
+        self.created_report_ids.append(b5["report"]["id"])
+
+        # Check duplicates at (base_lat, base_lng) for pothole
+        dup_code, dup_body = self._request(
+            "POST",
+            f"{self.base_url}/api/v1/reports/check-duplicates",
+            {
+                "latitude": base_lat,
+                "longitude": base_lng,
+                "damage_type": "pothole",
+            },
+        )
+        self.assertEqual(dup_code, 200)
+        self.assertTrue(dup_body["checked"])
+        self.assertTrue(dup_body["has_possible_duplicates"])
+        self.assertEqual(dup_body["threshold_metres"], 50.0)
+
+        returned_ids = [item["report"]["id"] for item in dup_body["candidates"]]
+        self.assertEqual(returned_ids, [active_id, resolved_id])
+        self.assertFalse(dup_body["candidates"][0]["is_resolved"])
+        self.assertTrue(dup_body["candidates"][1]["is_resolved"])
+        self.assertLessEqual(dup_body["candidates"][0]["distance_metres"], 50.0)
+        self.assertLessEqual(dup_body["candidates"][1]["distance_metres"], 50.0)
 
 
 if __name__ == "__main__":

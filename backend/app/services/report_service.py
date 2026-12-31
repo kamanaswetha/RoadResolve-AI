@@ -1,6 +1,7 @@
 """Database service layer for road damage reports and repair tracking."""
 
 from datetime import datetime, timezone
+import math
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -8,7 +9,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.report import Report
-from app.schemas.report import ReportCreate, ReportStatusUpdate
+from app.schemas.report import (
+    DuplicateCheckRequest,
+    RepairStatus,
+    ReportCreate,
+    ReportStatusUpdate,
+)
+
+_EARTH_RADIUS_METRES = 6_371_000.0
 
 
 def create_report(db: Session, payload: ReportCreate) -> Report:
@@ -38,6 +46,75 @@ def create_report(db: Session, payload: ReportCreate) -> Report:
         ) from exc
 
     return report
+
+
+def _haversine_metres(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Compute great-circle distance between two WGS84 coordinates in metres."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lng2 - lng1)
+    a = (
+        math.sin(d_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    )
+    return 2.0 * _EARTH_RADIUS_METRES * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def find_possible_duplicates(
+    db: Session,
+    payload: DuplicateCheckRequest,
+    threshold_metres: float,
+    *,
+    limit: int = 10,
+) -> list[tuple[Report, float]]:
+    """Find geocoded reports of the same damage category within threshold_metres.
+
+    Active reports are ordered ahead of resolved reports, both sorted by distance.
+    Reports without GPS coordinates are never treated as geographic matches.
+    """
+    lat_delta = threshold_metres / 111_000.0
+    cos_lat = max(0.1, abs(math.cos(math.radians(payload.latitude))))
+    lng_delta = threshold_metres / (111_000.0 * cos_lat)
+
+    try:
+        stmt = select(Report).where(
+            Report.latitude.is_not(None),
+            Report.longitude.is_not(None),
+            Report.damage_type == payload.damage_type,
+            Report.latitude >= payload.latitude - lat_delta,
+            Report.latitude <= payload.latitude + lat_delta,
+            Report.longitude >= payload.longitude - lng_delta,
+            Report.longitude <= payload.longitude + lng_delta,
+        )
+        candidates = list(db.execute(stmt).scalars().all())
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to query existing reports for duplicate detection.",
+        ) from exc
+
+    matches: list[tuple[Report, float]] = []
+    for report in candidates:
+        if report.latitude is None or report.longitude is None:
+            continue
+        distance = _haversine_metres(
+            payload.latitude,
+            payload.longitude,
+            report.latitude,
+            report.longitude,
+        )
+        if distance <= threshold_metres:
+            matches.append((report, round(distance, 1)))
+
+    matches.sort(
+        key=lambda entry: (
+            entry[0].status == RepairStatus.RESOLVED,
+            entry[1],
+            -entry[0].id,
+        )
+    )
+    return matches[:limit]
 
 
 def list_reports(db: Session) -> list[Report]:
@@ -104,3 +181,72 @@ def update_repair_status(
         ) from exc
 
     return report
+
+
+def _haversine_metres(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Compute great-circle distance between two WGS84 coordinates in metres."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lng2 - lng1)
+    a = (
+        math.sin(d_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    )
+    return 2.0 * _EARTH_RADIUS_METRES * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def find_possible_duplicates(
+    db: Session,
+    payload: DuplicateCheckRequest,
+    threshold_metres: float,
+    *,
+    limit: int = 10,
+) -> list[tuple[Report, float]]:
+    """Find geocoded reports of the same damage category within threshold_metres.
+
+    Active reports are ordered ahead of resolved reports, both sorted by distance.
+    Reports without GPS coordinates are never treated as geographic matches.
+    """
+    lat_delta = threshold_metres / 111_000.0
+    cos_lat = max(0.1, abs(math.cos(math.radians(payload.latitude))))
+    lng_delta = threshold_metres / (111_000.0 * cos_lat)
+
+    try:
+        stmt = select(Report).where(
+            Report.latitude.is_not(None),
+            Report.longitude.is_not(None),
+            Report.damage_type == payload.damage_type,
+            Report.latitude >= payload.latitude - lat_delta,
+            Report.latitude <= payload.latitude + lat_delta,
+            Report.longitude >= payload.longitude - lng_delta,
+            Report.longitude <= payload.longitude + lng_delta,
+        )
+        candidates = list(db.execute(stmt).scalars().all())
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to query existing reports for duplicate detection.",
+        ) from exc
+
+    matches: list[tuple[Report, float]] = []
+    for report in candidates:
+        if report.latitude is None or report.longitude is None:
+            continue
+        distance = _haversine_metres(
+            payload.latitude,
+            payload.longitude,
+            report.latitude,
+            report.longitude,
+        )
+        if distance <= threshold_metres:
+            matches.append((report, round(distance, 1)))
+
+    matches.sort(
+        key=lambda entry: (
+            entry[0].status == RepairStatus.RESOLVED,
+            entry[1],
+            -entry[0].id,
+        )
+    )
+    return matches[:limit]

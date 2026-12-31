@@ -3,6 +3,19 @@ import axios from 'axios'
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8000/api/v1'
 
+export function resolveBackendUrl(path?: string | null): string | undefined {
+  const trimmed = path?.trim()
+  if (!trimmed) return undefined
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed
+  }
+  try {
+    return new URL(trimmed, API_BASE_URL).toString()
+  } catch {
+    return undefined
+  }
+}
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 10000,
@@ -10,6 +23,39 @@ export const apiClient = axios.create({
     Accept: 'application/json',
   },
 })
+
+let inMemoryAccessToken: string | null = null
+let unauthorizedHandler: (() => void) | null = null
+
+export function setInMemoryAuthToken(token: string | null): void {
+  inMemoryAccessToken = token
+}
+
+export function setUnauthorizedAuthHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
+apiClient.interceptors.request.use((config) => {
+  if (inMemoryAccessToken) {
+    config.headers.set('Authorization', `Bearer ${inMemoryAccessToken}`)
+  }
+  return config
+})
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      inMemoryAccessToken &&
+      !error.config?.url?.includes('/auth/login')
+    ) {
+      unauthorizedHandler?.()
+    }
+    return Promise.reject(error)
+  },
+)
 
 function extractFastApiDetail(data: unknown): string | null {
   if (typeof data !== 'object' || data === null || !('detail' in data)) {

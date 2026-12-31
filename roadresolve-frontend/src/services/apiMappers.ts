@@ -1,9 +1,12 @@
+import { resolveBackendUrl } from './apiClient'
 import type {
   BackendBoundingBox,
   BackendDamageType,
   BackendDetectionAnalyzeResponse,
   BackendDetectionItem,
   BackendDetectionStatusResponse,
+  BackendDuplicateCandidate,
+  BackendDuplicateCheckResponse,
   BackendImageUploadResponse,
   BackendRepairStatus,
   BackendRepairStatusUpdateResponse,
@@ -14,6 +17,7 @@ import type {
   BackendSeverityLevel,
   CreateReportPayload,
   DamageType,
+  DuplicateCandidate,
   RepairStatus,
   RoadReport,
   SeverityLevel,
@@ -235,6 +239,48 @@ export function isBackendDetectionAnalyzeResponse(
   )
 }
 
+function isBackendDuplicateCandidate(
+  value: unknown,
+): value is BackendDuplicateCandidate {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    isBackendReportItem(record.report) &&
+    typeof record.distance_metres === 'number' &&
+    Number.isFinite(record.distance_metres) &&
+    record.distance_metres >= 0 &&
+    typeof record.is_resolved === 'boolean' &&
+    typeof record.match_reason === 'string'
+  )
+}
+
+export function isBackendDuplicateCheckResponse(
+  value: unknown,
+): value is BackendDuplicateCheckResponse {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.checked === 'boolean' &&
+    typeof record.has_possible_duplicates === 'boolean' &&
+    typeof record.threshold_metres === 'number' &&
+    Number.isFinite(record.threshold_metres) &&
+    Array.isArray(record.candidates) &&
+    record.candidates.every((entry) => isBackendDuplicateCandidate(entry)) &&
+    typeof record.message === 'string'
+  )
+}
+
+export function mapBackendDuplicateToUi(
+  item: BackendDuplicateCandidate,
+): DuplicateCandidate {
+  return {
+    report: mapBackendReportToUi(item.report),
+    distanceMetres: item.distance_metres,
+    isResolved: item.is_resolved,
+    matchReason: item.match_reason,
+  }
+}
+
 export function toBackendCreatePayload(
   payload: CreateReportPayload,
   imageId?: string | null,
@@ -275,7 +321,7 @@ export function mapBackendReportToUi(
       id: `${item.id}-created`,
       status: 'Pending',
       timestamp: item.created_at,
-      note: 'Report persisted in PostgreSQL.',
+      note: 'Report submitted successfully.',
       actor: item.reported_by?.trim() || 'Citizen Reporter',
     },
   ]
@@ -303,7 +349,7 @@ export function mapBackendReportToUi(
       ? { lat: item.latitude as number, lng: item.longitude as number }
       : undefined,
     description: item.description?.trim() || 'No additional description provided.',
-    imageUrl: localImagePreviewUrl,
+    imageUrl: localImagePreviewUrl ?? resolveBackendUrl(item.image_url),
     imageId: item.image_id,
     repairNotes: item.repair_notes,
     reportedBy: item.reported_by?.trim() || 'Citizen Reporter',

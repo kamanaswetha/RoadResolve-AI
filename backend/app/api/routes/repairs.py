@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.schemas.auth import AdminSessionResponse
 from app.schemas.report import (
     RepairStatusUpdateResponse,
     ReportListResponse,
@@ -11,6 +12,7 @@ from app.schemas.report import (
     ReportStatusUpdate,
 )
 from app.services import report_service
+from app.services.auth_service import require_admin
 
 router = APIRouter(prefix="/repairs", tags=["Repairs"])
 
@@ -30,6 +32,7 @@ def update_repair_status(
     payload: ReportStatusUpdate,
     report_id: int = Path(..., ge=1),
     db: Session = Depends(get_db),
+    _admin: AdminSessionResponse = Depends(require_admin),
 ) -> RepairStatusUpdateResponse:
     """Update and persist the repair status and notes for a report."""
     updated = report_service.update_repair_status(db, report_id, payload)

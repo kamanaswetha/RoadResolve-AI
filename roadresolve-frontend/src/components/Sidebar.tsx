@@ -111,8 +111,8 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           <span>Back to Landing Page</span>
         </Link>
         <div className="mt-2 rounded-lg bg-white/5 px-3 py-2.5 text-[11px] leading-relaxed text-slate-400">
-          <p className="font-semibold text-slate-200">RoadResolve College Project</p>
-          <p>Frontend connected to FastAPI contract with sample-data fallback.</p>
+          <p className="font-semibold text-slate-200">RoadResolve</p>
+          <p>Civic Road Monitoring &amp; Repair Tracking</p>
         </div>
       </div>
     </div>

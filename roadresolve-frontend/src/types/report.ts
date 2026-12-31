@@ -112,6 +112,7 @@ export interface BackendReportItem {
   landmark: string | null
   reported_by: string | null
   image_id: string | null
+  image_url?: string | null
   repair_notes: string | null
   created_at: string
   updated_at: string | null
@@ -172,6 +173,36 @@ export interface BackendDetectionAnalyzeResponse {
   message: string
 }
 
+export interface BackendDuplicateCandidate {
+  report: BackendReportItem
+  distance_metres: number
+  is_resolved: boolean
+  match_reason: string
+}
+
+export interface BackendDuplicateCheckResponse {
+  checked: boolean
+  has_possible_duplicates: boolean
+  threshold_metres: number
+  candidates: BackendDuplicateCandidate[]
+  message: string
+}
+
+export interface DuplicateCandidate {
+  report: RoadReport
+  distanceMetres: number
+  isResolved: boolean
+  matchReason: string
+}
+
+export interface DuplicateCheckResult {
+  checked: boolean
+  hasPossibleDuplicates: boolean
+  thresholdMetres: number
+  candidates: DuplicateCandidate[]
+  message: string
+}
+
 export interface ApiResult<T> {
   data: T
   source: DataSource
@@ -187,4 +218,17 @@ export interface BackendConnectionState {
   detectionMessage?: string
   lastCheckedAt?: string
   baseUrl: string
+}
+
+export interface AdminTokenResponse {
+  access_token: string
+  token_type: string
+  expires_in: number
+  username: string
+}
+
+export interface AdminSessionResponse {
+  authenticated: boolean
+  username: string
+  role: string
 }

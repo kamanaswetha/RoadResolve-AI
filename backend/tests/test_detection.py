@@ -143,11 +143,16 @@ def _post_multipart(
 class _DummySession:
     """Minimal mock ONNX session for deterministic unit tests."""
 
-    def __init__(self, output_tensor: np.ndarray) -> None:
-        self._output = output_tensor
+    def __init__(self, output_tensors: np.ndarray | list[np.ndarray]) -> None:
+        self._outputs = (
+            output_tensors if isinstance(output_tensors, list) else [output_tensors]
+        )
+        self.calls = 0
 
     def run(self, _output_names: object, _feed: dict) -> list[np.ndarray]:
-        return [self._output]
+        idx = min(self.calls, len(self._outputs) - 1)
+        self.calls += 1
+        return [self._outputs[idx]]
 
 
 class DetectionServiceUnitTest(unittest.TestCase):
@@ -213,6 +218,100 @@ class DetectionServiceUnitTest(unittest.TestCase):
         self.assertAlmostEqual(res.detections[0].confidence, 0.82, places=3)
         self.assertEqual(res.detections[1].class_code, "D00")
         self.assertAlmostEqual(res.detections[1].confidence, 0.55, places=3)
+
+    def test_baseline_success_skips_fallback(self) -> None:
+        raw_base = np.zeros((1, 640, 6), dtype=np.float32)
+        raw_base[0, 0] = [100.0, 100.0, 300.0, 300.0, 0.42, 0.0]  # D00 crack
+        raw_fb = np.zeros((1, 640, 6), dtype=np.float32)
+        raw_fb[0, 0] = [150.0, 150.0, 400.0, 400.0, 0.90, 3.0]
+        dummy = _DummySession([raw_base, raw_fb])
+        fake_loaded = detection_service._SparrowSession(
+            session=dummy,  # type: ignore[arg-type]
+            input_name="images",
+            in_h=640,
+            in_w=640,
+            class_names=["D00", "D10", "D20", "D40"],
+        )
+        with patch.object(detection_service, "_get_or_load_session", return_value=fake_loaded):
+            res = detection_service.analyze_road_image_bytes(_make_image_bytes("PNG"))
+
+        self.assertEqual(dummy.calls, 1)
+        self.assertTrue(res.damage_detected)
+        self.assertEqual(res.suggested_damage_type.value, "crack")
+        self.assertEqual(res.detections[0].class_code, "D00")
+
+    def test_empty_baseline_triggers_d40_fallback_with_exact_coord_restoration(self) -> None:
+        # 1280x640 image with scale_factor=0.65 -> nw=416, nh=208, left=112, top=216
+        # sx = 416/1280 = 0.325, sy = 208/640 = 0.325
+        # Letterbox [112 + 100*0.325, 216 + 200*0.325, 112 + 500*0.325, 216 + 400*0.325]
+        # = [144.5, 281.0, 274.5, 346.0] -> restores to [100, 200, 500, 400]
+        buf = BytesIO()
+        Image.new("RGB", (1280, 640), color=(90, 90, 90)).save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        empty_base = np.zeros((1, 640, 6), dtype=np.float32)
+        fb_out = np.zeros((1, 640, 6), dtype=np.float32)
+        fb_out[0, 0] = [144.5, 281.0, 274.5, 346.0, 0.72, 3.0]  # D40 >= 0.55
+
+        dummy = _DummySession([empty_base, fb_out])
+        fake_loaded = detection_service._SparrowSession(
+            session=dummy,  # type: ignore[arg-type]
+            input_name="images",
+            in_h=640,
+            in_w=640,
+            class_names=["D00", "D10", "D20", "D40"],
+        )
+        with patch.object(detection_service, "_get_or_load_session", return_value=fake_loaded):
+            res = detection_service.analyze_road_image_bytes(img_bytes)
+
+        self.assertEqual(dummy.calls, 2)
+        self.assertTrue(res.damage_detected)
+        self.assertEqual(res.suggested_damage_type.value, "pothole")
+        self.assertEqual(len(res.detections), 1)
+        box = res.detections[0].bbox
+        self.assertAlmostEqual(box.x1, 100.0, places=1)
+        self.assertAlmostEqual(box.y1, 200.0, places=1)
+        self.assertAlmostEqual(box.x2, 500.0, places=1)
+        self.assertAlmostEqual(box.y2, 400.0, places=1)
+
+    def test_fallback_rejects_low_confidence_d40_and_non_d40_and_respects_disable_flag(self) -> None:
+        empty_base = np.zeros((1, 640, 6), dtype=np.float32)
+        fb_out = np.zeros((1, 640, 6), dtype=np.float32)
+        fb_out[0, 0] = [200.0, 200.0, 440.0, 440.0, 0.85, 1.0]  # D10 crack (rejected)
+        fb_out[0, 1] = [210.0, 210.0, 420.0, 420.0, 0.48, 3.0]  # D40 < 0.55 (rejected)
+
+        dummy = _DummySession([empty_base, fb_out])
+        fake_loaded = detection_service._SparrowSession(
+            session=dummy,  # type: ignore[arg-type]
+            input_name="images",
+            in_h=640,
+            in_w=640,
+            class_names=["D00", "D10", "D20", "D40"],
+        )
+        with patch.object(detection_service, "_get_or_load_session", return_value=fake_loaded):
+            res = detection_service.analyze_road_image_bytes(_make_image_bytes("PNG"))
+        self.assertEqual(dummy.calls, 2)
+        self.assertFalse(res.damage_detected)
+        self.assertEqual(res.detections, [])
+
+        # Disabled fallback runs only baseline
+        dummy_disabled = _DummySession([empty_base, fb_out])
+        fake_loaded_disabled = detection_service._SparrowSession(
+            session=dummy_disabled,  # type: ignore[arg-type]
+            input_name="images",
+            in_h=640,
+            in_w=640,
+            class_names=["D00", "D10", "D20", "D40"],
+        )
+        with (
+            patch.object(settings, "DETECTION_ENABLE_FALLBACK", False),
+            patch.object(
+                detection_service, "_get_or_load_session", return_value=fake_loaded_disabled
+            ),
+        ):
+            res_disabled = detection_service.analyze_road_image_bytes(_make_image_bytes("PNG"))
+        self.assertEqual(dummy_disabled.calls, 1)
+        self.assertFalse(res_disabled.damage_detected)
 
 
 class DetectionAPIIntegrationTest(unittest.TestCase):

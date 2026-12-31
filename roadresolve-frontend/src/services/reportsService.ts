@@ -1,15 +1,21 @@
+import axios from 'axios'
 import { apiClient, getApiErrorMessage } from './apiClient'
 import {
+  isBackendDuplicateCheckResponse,
   isBackendImageUploadResponse,
   isBackendReportCreateResponse,
   isBackendReportListResponse,
+  mapBackendDuplicateToUi,
   mapBackendReportToUi,
   toBackendCreatePayload,
+  toBackendDamageType,
 } from './apiMappers'
 import type {
   ApiResult,
   BackendImageUploadResponse,
   CreateReportPayload,
+  DamageType,
+  DuplicateCheckResult,
   RoadReport,
 } from '../types/report'
 
@@ -74,7 +80,7 @@ export async function fetchReportsFromApi(): Promise<ApiResult<RoadReport[] | nu
       data: mappedReports,
       rawPayload: response.data,
       source: 'api',
-      message: response.data.message || 'Connected to GET /reports/',
+      message: response.data.message || 'Reports loaded.',
     }
   } catch (error) {
     return {
@@ -114,7 +120,7 @@ export async function submitReportToApi(
         data: null,
         rawPayload: response.data,
         source: 'sample',
-        message: 'Backend did not confirm PostgreSQL persistence for this report.',
+        message: 'Unable to confirm report submission.',
       }
     }
 
@@ -127,9 +133,68 @@ export async function submitReportToApi(
       data: mappedReport,
       rawPayload: response.data,
       source: 'api',
-      message: response.data.message || 'Report saved to PostgreSQL.',
+      message: response.data.message || 'Report submitted successfully.',
     }
   } catch (error) {
+    return {
+      data: null,
+      source: 'sample',
+      message: getApiErrorMessage(error),
+    }
+  }
+}
+
+export async function checkDuplicateReports(
+  latitude: number,
+  longitude: number,
+  damageType: DamageType,
+  signal?: AbortSignal,
+): Promise<ApiResult<DuplicateCheckResult | null>> {
+  try {
+    const response = await apiClient.post(
+      '/reports/check-duplicates',
+      {
+        latitude,
+        longitude,
+        damage_type: toBackendDamageType(damageType),
+      },
+      {
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+      },
+    )
+
+    if (!isBackendDuplicateCheckResponse(response.data)) {
+      return {
+        data: null,
+        rawPayload: response.data,
+        source: 'sample',
+        message: 'Unexpected response from duplicate check endpoint.',
+      }
+    }
+
+    return {
+      data: {
+        checked: response.data.checked,
+        hasPossibleDuplicates: response.data.has_possible_duplicates,
+        thresholdMetres: response.data.threshold_metres,
+        candidates: response.data.candidates.map((item) =>
+          mapBackendDuplicateToUi(item),
+        ),
+        message: response.data.message,
+      },
+      rawPayload: response.data,
+      source: 'api',
+      message: response.data.message,
+    }
+  } catch (error) {
+    if (axios.isCancel(error)) {
+      return {
+        data: null,
+        source: 'sample',
+        message: 'Duplicate check cancelled.',
+      }
+    }
     return {
       data: null,
       source: 'sample',

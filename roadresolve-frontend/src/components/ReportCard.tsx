@@ -1,4 +1,5 @@
 import { ArrowRight, Calendar, MapPin } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RoadReport } from '../types/report'
 import { formatDate } from '../utils/formatters'
@@ -10,21 +11,25 @@ interface ReportCardProps {
 }
 
 export function ReportCard({ report }: ReportCardProps) {
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
+  const canRenderImage = Boolean(report.imageUrl && report.imageUrl !== failedImageUrl)
+
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
       <div className="relative h-44 w-full overflow-hidden bg-slate-100">
-        {report.imageUrl ? (
+        {canRenderImage ? (
           <img
             src={report.imageUrl}
             alt={`${report.damageType} reported at ${report.location}`}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             loading="lazy"
+            onError={() => setFailedImageUrl(report.imageUrl ?? null)}
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] px-3 text-center text-slate-500">
             <DamageTypeIcon type={report.damageType} className="h-7 w-7 text-[#142B45]/50" />
             <span className="text-xs font-medium">
-              {report.imageId ? 'Photo uploaded (backend ID linked)' : 'No photo attached'}
+              {report.imageId ? 'Photo unavailable on server' : 'No photo attached'}
             </span>
           </div>
         )}

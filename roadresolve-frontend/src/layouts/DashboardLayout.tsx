@@ -17,7 +17,7 @@ function getPageTitle(pathname: string): string {
 export function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const location = useLocation()
-  const { connection, dataSource } = useReports()
+  const { dataSource } = useReports()
   const pageTitle = getPageTitle(location.pathname)
 
   return (
@@ -47,17 +47,16 @@ export function DashboardLayout() {
                   ? 'border-[#B6E4DA] bg-[#E7F6F3] text-[#0E6A58]'
                   : 'border-amber-200 bg-amber-50 text-amber-800'
               }`}
-              title={`API base: ${connection.baseUrl}`}
             >
               {dataSource === 'api' ? (
                 <>
                   <Wifi className="h-3.5 w-3.5" />
-                  Backend Connected
+                  System Online
                 </>
               ) : (
                 <>
                   <WifiOff className="h-3.5 w-3.5" />
-                  Sample Data Mode
+                  System Offline
                 </>
               )}
             </span>

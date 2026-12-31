@@ -8,6 +8,7 @@ import {
   User,
   Wrench,
 } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { DamageTypeIcon } from '../components/DamageTypeIcon'
 import { SampleDataBanner } from '../components/SampleDataBanner'
@@ -19,6 +20,7 @@ import { formatDateTime, getStatusOrderIndex } from '../utils/formatters'
 export function ReportDetailsPage() {
   const { id } = useParams<{ id: string }>()
   const { getReportById } = useReports()
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
   const report = id ? getReportById(id) : undefined
 
   if (!report) {
@@ -70,11 +72,12 @@ export function ReportDetailsPage() {
         <div className="space-y-6 lg:col-span-7">
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
             <div className="relative h-64 w-full bg-slate-100 sm:h-80">
-              {report.imageUrl ? (
+              {report.imageUrl && report.imageUrl !== failedImageUrl ? (
                 <img
                   src={report.imageUrl}
                   alt={`${report.damageType} at ${report.location}`}
                   className="h-full w-full object-cover"
+                  onError={() => setFailedImageUrl(report.imageUrl ?? null)}
                 />
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#EBF0F5] px-4 text-center text-slate-500">
@@ -86,7 +89,7 @@ export function ReportDetailsPage() {
                   </span>
                   {report.imageId && (
                     <span className="text-xs text-slate-400">
-                      Backend image retrieval URL is not yet exposed.
+                      The image file could not be loaded from the server.
                     </span>
                   )}
                 </div>
@@ -158,33 +161,31 @@ export function ReportDetailsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-start gap-2.5">
-                  <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-[#16A085]" />
-                  <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Assigned Unit
-                    </dt>
-                    <dd className="font-medium text-slate-800">
-                      {report.assignedUnit || 'Pending assignment'}
-                    </dd>
+                {(report.assignedUnit || report.status !== 'Resolved') && (
+                  <div className="flex items-start gap-2.5">
+                    <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-[#16A085]" />
+                    <div>
+                      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        Assigned Unit
+                      </dt>
+                      <dd className="font-medium text-slate-800">
+                        {report.assignedUnit || 'Pending assignment'}
+                      </dd>
+                    </div>
                   </div>
-                </div>
+                )}
               </dl>
             </div>
           </div>
 
-          {/* Honest AI Detection Status Panel */}
+          {/* AI Analysis Panel */}
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <h3 className="font-display text-sm font-bold text-[#142B45]">
-              AI Detection Analysis Status
+              AI Analysis
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              Severity labels shown above on sample records are illustrative placeholders only.
-              Automated AI detection results will populate here once the FastAPI inference service (
-              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">
-                POST /detection/analyze
-              </code>
-              ) is connected and its response format is finalized.
+              AI assists in identifying road damage during submission. The displayed category is
+              confirmed by the reporter, and severity is assessed separately.
             </p>
           </div>
         </div>
@@ -267,14 +268,18 @@ export function ReportDetailsPage() {
                 <p className="mt-0.5 font-mono text-xs text-slate-500">
                   {report.coordinates
                     ? `${report.coordinates.lat.toFixed(5)}, ${report.coordinates.lng.toFixed(5)}`
-                    : 'Coordinates not provided'}
+                    : 'Coordinates not provided (manual address only)'}
                 </p>
               </div>
               <Link
-                to="/map"
+                to={
+                  report.coordinates
+                    ? `/map?reportId=${encodeURIComponent(report.id)}`
+                    : '/map'
+                }
                 className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#142B45] hover:bg-slate-100"
               >
-                Open Map
+                {report.coordinates ? 'View on Map' : 'Open Map'}
               </Link>
             </div>
           </div>

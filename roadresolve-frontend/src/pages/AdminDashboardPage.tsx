@@ -4,15 +4,18 @@ import {
   ClipboardList,
   Clock,
   ExternalLink,
+  LogOut,
   Search,
+  ShieldCheck,
   Wrench,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { DamageTypeIcon } from '../components/DamageTypeIcon'
 import { SampleDataBanner } from '../components/SampleDataBanner'
 import { StatCard } from '../components/StatCard'
 import { SeverityBadge, StatusBadge } from '../components/StatusBadge'
+import { useAuth } from '../context/useAuth'
 import { useReports } from '../context/useReports'
 import {
   DAMAGE_TYPES,
@@ -24,6 +27,8 @@ import { formatDate } from '../utils/formatters'
 
 export function AdminDashboardPage() {
   const { reports, dataSource, updateReportStatus, connection } = useReports()
+  const { username, logout } = useAuth()
+  const navigate = useNavigate()
   const isSample = dataSource === 'sample'
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -80,8 +85,30 @@ export function AdminDashboardPage() {
     }, 5000)
   }
 
+  const handleLogout = async () => {
+    await logout()
+    navigate('/admin/login', { replace: true })
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs">
+        <div className="flex items-center gap-2 text-[#142B45]">
+          <ShieldCheck className="h-4 w-4 text-[#16A085]" />
+          <span>
+            Signed in as <strong className="font-semibold">{username || 'Administrator'}</strong>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#142B45] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Logout
+        </button>
+      </div>
+
       <SampleDataBanner />
 
       {toast && (
@@ -142,29 +169,18 @@ export function AdminDashboardPage() {
         />
       </section>
 
-      {/* Backend Endpoint Status Strip */}
+      {/* Service Availability Strip */}
       <section className="grid gap-3 sm:grid-cols-3">
         {[
-          { label: 'Reports API', path: 'GET/POST /reports/', online: connection.reportsOnline },
-          {
-            label: 'Detection API',
-            path: 'GET /detection/status',
-            online: connection.detectionOnline,
-          },
-          {
-            label: 'Repairs API',
-            path: 'PATCH /repairs/{id}/status',
-            online: connection.repairsOnline,
-          },
+          { label: 'Reporting Service', online: connection.reportsOnline },
+          { label: 'AI Detection', online: connection.detectionOnline },
+          { label: 'Repair Tracking', online: connection.repairsOnline },
         ].map((svc) => (
           <div
             key={svc.label}
             className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs"
           >
-            <div>
-              <p className="font-semibold text-[#142B45]">{svc.label}</p>
-              <p className="font-mono text-[11px] text-slate-500">{svc.path}</p>
-            </div>
+            <p className="font-semibold text-[#142B45]">{svc.label}</p>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                 svc.online
