@@ -1,8 +1,9 @@
 """API routes for submitting and viewing road damage reports."""
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.db.session import get_db
@@ -22,6 +23,7 @@ from app.services import report_service
 from app.services.image_service import (
     build_image_url,
     ensure_uploaded_image_exists,
+    get_uploaded_image_bytes,
     resolve_uploaded_image_path,
     save_uploaded_image,
 )
@@ -84,8 +86,19 @@ async def upload_road_image(
 
 
 @router.get("/images/{image_id}")
-def get_uploaded_road_image(image_id: str) -> FileResponse:
+async def get_uploaded_road_image(image_id: str) -> Response:
     """Serve a validated uploaded road damage image by its UUID."""
+    if settings.STORAGE_BACKEND == "supabase":
+        image_bytes, media_type = await run_in_threadpool(
+            get_uploaded_image_bytes,
+            image_id,
+        )
+        return Response(
+            content=image_bytes,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     image_path, media_type = resolve_uploaded_image_path(image_id)
     return FileResponse(
         path=image_path,

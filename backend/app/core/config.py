@@ -23,6 +23,8 @@ DEFAULT_DETECTION_FALLBACK_SCALE = 0.65
 DEFAULT_DETECTION_FALLBACK_MIN_CONFIDENCE = 0.55
 DEFAULT_DUPLICATE_DISTANCE_METRES = 50.0
 DEFAULT_ADMIN_TOKEN_EXPIRE_MINUTES = 60
+DEFAULT_STORAGE_BACKEND = "local"
+DEFAULT_SUPABASE_BUCKET = "road-damage-images"
 
 
 def _parse_csv_list(raw_value: str, default: list[str]) -> list[str]:
@@ -104,6 +106,19 @@ def _parse_bool_setting(name: str, raw_value: str, default: bool) -> bool:
         return False
     raise ValueError(
         f"Invalid {name} configuration {raw_value!r}: expected a boolean (true/false)."
+    )
+
+
+def _parse_storage_backend(raw_value: str) -> str:
+    """Parse STORAGE_BACKEND setting ('local' or 'supabase'), defaulting to 'local'."""
+    cleaned = raw_value.strip().lower()
+    if not cleaned:
+        return DEFAULT_STORAGE_BACKEND
+    if cleaned in {"local", "supabase"}:
+        return cleaned
+    raise ValueError(
+        f"Invalid STORAGE_BACKEND configuration {raw_value!r}: "
+        "expected 'local' or 'supabase'."
     )
 
 
@@ -190,6 +205,24 @@ class Settings:
         DEFAULT_ADMIN_TOKEN_EXPIRE_MINUTES,
         min_value=5,
     )
+
+    # Image storage settings ('local' for dev, 'supabase' for production)
+    STORAGE_BACKEND: str = _parse_storage_backend(
+        os.getenv("STORAGE_BACKEND", "")
+    )
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    SUPABASE_SECRET_KEY: str = os.getenv("SUPABASE_SECRET_KEY", "").strip()
+    SUPABASE_BUCKET: str = (
+        os.getenv("SUPABASE_BUCKET", "").strip() or DEFAULT_SUPABASE_BUCKET
+    )
+
+    def is_supabase_storage_configured(self) -> bool:
+        """Return True when Supabase Storage URL, secret key, and bucket are set."""
+        return bool(
+            self.SUPABASE_URL.startswith(("https://", "http://"))
+            and self.SUPABASE_SECRET_KEY
+            and self.SUPABASE_BUCKET
+        )
 
     def is_admin_auth_configured(self) -> bool:
         """Return True only when admin username, bcrypt hash, and >=32B JWT secret are set."""
