@@ -1,5 +1,11 @@
 import axios from 'axios'
-import { apiClient, getApiErrorMessage } from './apiClient'
+import {
+  apiClient,
+  COLD_START_READ_TIMEOUT_MS,
+  getApiErrorMessage,
+  isTimeoutError,
+  LONG_OPERATION_TIMEOUT_MS,
+} from './apiClient'
 import {
   isBackendDetectionAnalyzeResponse,
   isBackendDetectionStatusResponse,
@@ -10,8 +16,8 @@ import type {
   BackendDetectionStatusResponse,
 } from '../types/report'
 
-// Allow extra time for CPU-based ONNX cold start and inference without raising the global timeout.
-const DETECTION_ANALYZE_TIMEOUT_MS = 30000
+// Allow up to 90s for cold starts and CPU-based ONNX inference without raising the global timeout.
+const DETECTION_ANALYZE_TIMEOUT_MS = LONG_OPERATION_TIMEOUT_MS
 
 /**
  * Detection service for FastAPI endpoints:
@@ -27,7 +33,9 @@ export async function fetchDetectionStatus(): Promise<
   ApiResult<BackendDetectionStatusResponse | null>
 > {
   try {
-    const response = await apiClient.get('/detection/status')
+    const response = await apiClient.get('/detection/status', {
+      timeout: COLD_START_READ_TIMEOUT_MS,
+    })
     if (!isBackendDetectionStatusResponse(response.data)) {
       return {
         data: null,
@@ -83,13 +91,16 @@ export async function analyzeRoadImage(
     const detailMessage = getApiErrorMessage(error)
     const isModelUnavailable =
       axios.isAxiosError(error) && error.response?.status === 503
+    const timedOut = isTimeoutError(error)
 
     return {
       data: null,
       source: 'sample',
       message: isModelUnavailable
         ? `${detailMessage}. You can still select a damage category manually and submit the report.`
-        : `${detailMessage}. AI analysis is unavailable right now; manual reporting still works.`,
+        : timedOut
+          ? 'AI analysis timed out while waiting for the service. Please try again in a moment, or select a damage category manually.'
+          : `${detailMessage} AI analysis is unavailable right now; manual reporting still works.`,
     }
   }
 }

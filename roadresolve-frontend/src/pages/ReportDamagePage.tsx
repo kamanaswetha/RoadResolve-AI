@@ -86,6 +86,7 @@ export function ReportDamagePage() {
 
   const detectionRequestIdRef = useRef(0)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [slowRequestActive, setSlowRequestActive] = useState(false)
   const [detectionResult, setDetectionResult] =
     useState<BackendDetectionAnalyzeResponse | null>(null)
   const [aiSuggestedType, setAiSuggestedType] = useState<DamageType | null>(null)
@@ -104,6 +105,21 @@ export function ReportDamagePage() {
     thresholdMetres: number
     awaitingConfirmation: boolean
   } | null>(null)
+
+  useEffect(() => {
+    if (!isAnalyzing && !isSubmitting) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSlowRequestActive(true)
+    }, 3000)
+    return () => {
+      window.clearTimeout(timer)
+      setSlowRequestActive(false)
+    }
+  }, [isAnalyzing, isSubmitting])
+
+  const showSlowNotice = (isAnalyzing || isSubmitting) && slowRequestActive
 
   const activeCoords = useMemo(() => {
     const latRaw = latitudeInput.trim()
@@ -504,9 +520,18 @@ export function ReportDamagePage() {
           className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 shadow-xs"
         >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-          <div>
+          <div className="flex-1">
             <h2 className="font-display font-bold text-red-950">Report Submission Failed</h2>
             <p className="mt-0.5 text-xs sm:text-sm text-red-800">{submitError}</p>
+            <div className="mt-2">
+              <Link
+                to="/reports"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-red-900 underline underline-offset-2 hover:text-red-700"
+              >
+                Check Existing Reports
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
           </div>
         </div>
       )}
@@ -614,7 +639,7 @@ export function ReportDamagePage() {
                   <button
                     type="button"
                     onClick={() => void handleCheckDetection()}
-                    disabled={isAnalyzing}
+                    disabled={isAnalyzing || isSubmitting}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#142B45] transition-colors hover:bg-slate-50 disabled:opacity-60"
                   >
                     {isAnalyzing ? (
@@ -626,6 +651,13 @@ export function ReportDamagePage() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {isAnalyzing && showSlowNotice && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#16A085]" />
+                Connecting to the service. This may take a moment.
+              </p>
             )}
 
             {errors.image && (
@@ -1024,6 +1056,16 @@ export function ReportDamagePage() {
           )}
 
           {/* Actions */}
+          {isSubmitting && showSlowNotice && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-[#B6E4DA] bg-[#E7F6F3] px-3.5 py-2.5 text-xs font-medium text-[#0E6A58]"
+            >
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#16A085]" />
+              Connecting to the service. This may take a moment. Please do not close or resubmit.
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
             <p className="text-xs text-slate-500">
               Your photo and location details will be submitted for municipal review.

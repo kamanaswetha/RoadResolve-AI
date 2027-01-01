@@ -29,11 +29,26 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
 
   const refreshFromBackend = useCallback(async () => {
     setIsLoading(true)
-    const [reportsRes, detectionRes, repairsRes] = await Promise.all([
+    let [reportsRes, detectionRes, repairsRes] = await Promise.all([
       fetchReportsFromApi(),
       fetchDetectionStatus(),
       fetchRepairsFromApi(),
     ])
+
+    // If all initial read-only checks fail (e.g. cold-start 502 while the server wakes up),
+    // wait briefly and retry the read-only health/list checks once. Never retry writes.
+    if (
+      reportsRes.source !== 'api' &&
+      detectionRes.source !== 'api' &&
+      repairsRes.source !== 'api'
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 4000))
+      ;[reportsRes, detectionRes, repairsRes] = await Promise.all([
+        fetchReportsFromApi(),
+        fetchDetectionStatus(),
+        fetchRepairsFromApi(),
+      ])
+    }
 
     const reportsOnline = reportsRes.source === 'api'
     const detectionReachable = detectionRes.source === 'api'

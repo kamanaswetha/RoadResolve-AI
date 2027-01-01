@@ -16,13 +16,26 @@ export function resolveBackendUrl(path?: string | null): string | undefined {
   }
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 30000
+export const COLD_START_READ_TIMEOUT_MS = 65000
+export const LONG_OPERATION_TIMEOUT_MS = 90000
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: DEFAULT_API_TIMEOUT_MS,
   headers: {
     Accept: 'application/json',
   },
 })
+
+export function isTimeoutError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false
+  return (
+    error.code === 'ECONNABORTED' ||
+    error.code === 'ETIMEDOUT' ||
+    error.message.toLowerCase().includes('timeout')
+  )
+}
 
 let inMemoryAccessToken: string | null = null
 let unauthorizedHandler: (() => void) | null = null
@@ -93,12 +106,12 @@ export function getApiErrorMessage(error: unknown): string {
       if (detail) {
         return `HTTP ${error.response.status}: ${detail}`
       }
-      return `Backend returned HTTP ${error.response.status}`
+      return `Service returned HTTP ${error.response.status}`
     }
-    if (error.code === 'ECONNABORTED') {
-      return 'Request timed out while contacting the FastAPI backend'
+    if (isTimeoutError(error)) {
+      return 'The request timed out while waiting for the service. It may be starting up or busy.'
     }
-    return 'FastAPI backend is currently unreachable'
+    return 'Service is currently unreachable. Please check your connection and try again.'
   }
   return 'Unexpected network error'
 }

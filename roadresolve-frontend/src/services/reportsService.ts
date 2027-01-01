@@ -1,5 +1,11 @@
 import axios from 'axios'
-import { apiClient, getApiErrorMessage } from './apiClient'
+import {
+  apiClient,
+  COLD_START_READ_TIMEOUT_MS,
+  getApiErrorMessage,
+  isTimeoutError,
+  LONG_OPERATION_TIMEOUT_MS,
+} from './apiClient'
 import {
   isBackendDuplicateCheckResponse,
   isBackendImageUploadResponse,
@@ -37,6 +43,7 @@ export async function uploadReportImage(
 
     const response = await apiClient.post('/reports/upload-image', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: LONG_OPERATION_TIMEOUT_MS,
     })
 
     if (!isBackendImageUploadResponse(response.data)) {
@@ -55,6 +62,14 @@ export async function uploadReportImage(
       message: 'Image uploaded and validated by backend.',
     }
   } catch (error) {
+    if (isTimeoutError(error)) {
+      return {
+        data: null,
+        source: 'sample',
+        message:
+          'Report submission timed out while waiting for confirmation. Your report may still have been saved—please check Existing Reports before retrying to avoid creating a duplicate.',
+      }
+    }
     return {
       data: null,
       source: 'sample',
@@ -65,7 +80,9 @@ export async function uploadReportImage(
 
 export async function fetchReportsFromApi(): Promise<ApiResult<RoadReport[] | null>> {
   try {
-    const response = await apiClient.get('/reports/')
+    const response = await apiClient.get('/reports/', {
+      timeout: COLD_START_READ_TIMEOUT_MS,
+    })
     if (!isBackendReportListResponse(response.data)) {
       return {
         data: null,
@@ -83,6 +100,14 @@ export async function fetchReportsFromApi(): Promise<ApiResult<RoadReport[] | nu
       message: response.data.message || 'Reports loaded.',
     }
   } catch (error) {
+    if (isTimeoutError(error)) {
+      return {
+        data: null,
+        source: 'sample',
+        message:
+          'Report submission timed out while waiting for confirmation. Your report may still have been saved—please check Existing Reports before retrying to avoid creating a duplicate.',
+      }
+    }
     return {
       data: null,
       source: 'sample',
@@ -113,6 +138,7 @@ export async function submitReportToApi(
     const requestBody = toBackendCreatePayload(payload, uploadedImageId)
     const response = await apiClient.post('/reports/', requestBody, {
       headers: { 'Content-Type': 'application/json' },
+      timeout: LONG_OPERATION_TIMEOUT_MS,
     })
 
     if (!isBackendReportCreateResponse(response.data) || !response.data.persisted) {
@@ -136,6 +162,14 @@ export async function submitReportToApi(
       message: response.data.message || 'Report submitted successfully.',
     }
   } catch (error) {
+    if (isTimeoutError(error)) {
+      return {
+        data: null,
+        source: 'sample',
+        message:
+          'Report submission timed out while waiting for confirmation. Your report may still have been saved—please check Existing Reports before retrying to avoid creating a duplicate.',
+      }
+    }
     return {
       data: null,
       source: 'sample',

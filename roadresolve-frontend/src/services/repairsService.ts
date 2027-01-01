@@ -1,4 +1,8 @@
-import { apiClient, getApiErrorMessage } from './apiClient'
+import {
+  apiClient,
+  COLD_START_READ_TIMEOUT_MS,
+  getApiErrorMessage,
+} from './apiClient'
 import {
   isBackendRepairStatusUpdateResponse,
   isBackendReportListResponse,
@@ -14,7 +18,9 @@ import type {
 
 export async function fetchRepairsFromApi(): Promise<ApiResult<RoadReport[] | null>> {
   try {
-    const response = await apiClient.get('/repairs/')
+    const response = await apiClient.get('/repairs/', {
+      timeout: COLD_START_READ_TIMEOUT_MS,
+    })
     if (!isBackendReportListResponse(response.data)) {
       return {
         data: null,
